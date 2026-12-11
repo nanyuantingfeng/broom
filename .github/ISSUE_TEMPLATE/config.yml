@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/nanyuantingfeng/broom/security/advisories/new
+    about: Privately report security or data-safety vulnerabilities (do not open a public issue)
+  - name: README & Usage Guide
+    url: https://github.com/nanyuantingfeng/broom/blob/main/README.md
+    about: Read the README, CLI reference, and safety rules before opening an issue

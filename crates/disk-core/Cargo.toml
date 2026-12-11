@@ -1,0 +1,33 @@
+[package]
+name = "disk-core"
+description = "Broom engine: scanner, live index, recognizers, reclaim, update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc.workspace = true
+block2 = "0.6"
+paste = "1"
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+dispatch2 = "0.3"
+objc2-core-services.workspace = true
+objc2-foundation.workspace = true
+objc2-core-foundation.workspace = true
+objc2-security.workspace = true
+objc2.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+plist.workspace = true
+image.workspace = true
+kamadak-exif = "0.6"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+image.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true

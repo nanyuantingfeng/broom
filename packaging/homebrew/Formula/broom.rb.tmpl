@@ -1,0 +1,18 @@
+class Broom < Formula
+  desc "Fast, honest disk-space tool for macOS (CLI)"
+  homepage "https://github.com/nanyuantingfeng/broom"
+  url "https://github.com/nanyuantingfeng/broom/releases/download/v{{VERSION}}/broom-{{VERSION}}-macos.zip"
+  version "{{VERSION}}"
+  sha256 "{{CLI_ZIP_SHA256}}"
+  license "MIT"
+
+  depends_on :macos
+
+  def install
+    bin.install "broom"
+  end
+
+  test do
+    assert_match "broom", shell_output("#{bin}/broom --help")
+  end
+end

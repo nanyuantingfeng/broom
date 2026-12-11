@@ -1,0 +1,29 @@
+name: Feature or recognizer request
+description: Propose a new feature, UI/CLI improvement, or recognizer for a developer tool
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What problem does this solve, or which tool/cache/artifact should Broom recognize?
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Paths, cleanup method, and restore steps (for recognizer requests)
+      description: |
+        If requesting a new recognizer, please share:
+        - Default file/folder locations on macOS
+        - Official cleanup command (if the tool provides one)
+        - How the data is rebuilt or restored
+        - Any safety caveats (locks, running processes, user data mixed in)
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Additional context
+      description: Any screenshots, references, or workarounds.

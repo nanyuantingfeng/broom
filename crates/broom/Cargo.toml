@@ -1,0 +1,18 @@
+[package]
+name = "broom"
+description = "Broom command line"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "broom"
+path = "src/main.rs"
+
+[dependencies]
+disk-core.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+
+[lints]
+workspace = true

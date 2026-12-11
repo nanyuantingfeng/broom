@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check, lint, test & bundle (macOS)
+    runs-on: macos-15
+    env:
+      CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check workspace targets
+        run: cargo check --workspace --all-targets
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run core engine tests
+        run: cargo test -p disk-core
+
+      - name: Validate plists, scripts & Homebrew templates
+        run: |
+          plutil -lint crates/broom-app/Info.plist crates/helper/com.broom.Broom.helper.plist
+          bash -n scripts/bundle.sh scripts/package-release.sh scripts/render-homebrew.sh
+          ./scripts/render-homebrew.sh \
+            --version 0.0.1 \
+            --dmg-sha256 0000000000000000000000000000000000000000000000000000000000000000 \
+            --cli-sha256 1111111111111111111111111111111111111111111111111111111111111111 \
+            --out-dir "$RUNNER_TEMP/homebrew-check"
+
+      - name: Verify macOS app bundle assembly
+        run: ./scripts/bundle.sh --debug

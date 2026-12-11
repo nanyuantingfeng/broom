@@ -1,0 +1,372 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.0.1)"
+        required: true
+        type: string
+      publish_homebrew:
+        description: "Update nanyuantingfeng/homebrew-tap after GitHub Release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    name: Validate version & tests
+    runs-on: macos-15
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    env:
+      CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Resolve and verify release metadata
+        id: meta
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if [[ "$TAG" != v* ]]; then
+            echo "Release tag must start with 'v' (got: $TAG)" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          CARGO_VER="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
+          PLIST_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' crates/broom-app/Info.plist)"
+
+          if [[ "$CARGO_VER" != "$VERSION" ]]; then
+            echo "Version mismatch: tag is v${VERSION}, but Cargo.toml has ${CARGO_VER}" >&2
+            exit 1
+          fi
+          if [[ "$PLIST_VER" != "$VERSION" ]]; then
+            echo "Version mismatch: tag is v${VERSION}, but Info.plist has ${PLIST_VER}" >&2
+            exit 1
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run core engine tests
+        run: cargo test -p disk-core
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: validate
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+    env:
+      CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binaries
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -n "${APPLE_TEAM_ID:-}" ]]; then
+            export BROOM_TEAM_ID="$APPLE_TEAM_ID"
+          fi
+          cargo build --release --locked --target "${{ matrix.target }}" -p broom-app -p broom -p broom-helper
+
+      - name: Upload target binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/broom-app
+            target/${{ matrix.target }}/release/broom
+            target/${{ matrix.target }}/release/broom-helper
+          retention-days: 1
+
+  package-and-release:
+    name: Package universal macOS app & publish GitHub Release
+    needs: [validate, build]
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+
+      - name: Download arm64 binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries-aarch64-apple-darwin
+          path: build/arch/aarch64-apple-darwin
+
+      - name: Download x86_64 binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries-x86_64-apple-darwin
+          path: build/arch/x86_64-apple-darwin
+
+      - name: Create universal macOS binaries
+        run: |
+          mkdir -p build/universal
+          for bin in broom-app broom broom-helper; do
+            lipo -create \
+              "build/arch/aarch64-apple-darwin/$bin" \
+              "build/arch/x86_64-apple-darwin/$bin" \
+              -output "build/universal/$bin"
+            chmod +x "build/universal/$bin"
+            lipo -info "build/universal/$bin"
+          done
+
+      - name: Configure Apple code signing & notarization (if secrets present)
+        id: signing
+        env:
+          P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          SIGNED="false"
+          NOTARIZED="false"
+          KEYCHAIN_PATH="$RUNNER_TEMP/broom-release.keychain-db"
+          NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+
+          if [[ -n "${P12_BASE64:-}" && -n "${P12_PASSWORD:-}" && -n "${SIGN_IDENTITY:-}" ]]; then
+            CERT_PATH="$RUNNER_TEMP/certificate.p12"
+            KEYCHAIN_PASS="$(uuidgen)"
+            echo "$P12_BASE64" | base64 --decode > "$CERT_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" \
+              -P "$P12_PASSWORD" \
+              -A -t cert -f pkcs12 \
+              -k "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            security set-key-partition-list \
+              -S apple-tool:,apple:,codesign: \
+              -s -k "$KEYCHAIN_PASS" \
+              "$KEYCHAIN_PATH"
+            rm -f "$CERT_PATH"
+            SIGNED="true"
+
+            if [[ -n "${NOTARY_KEY_BASE64:-}" && -n "${NOTARY_KEY_ID:-}" && -n "${NOTARY_ISSUER_ID:-}" ]]; then
+              echo "$NOTARY_KEY_BASE64" | base64 --decode > "$NOTARY_KEY_PATH"
+              chmod 600 "$NOTARY_KEY_PATH"
+              NOTARIZED="true"
+            fi
+          else
+            echo "::notice::Apple Developer ID secrets not configured; packaging with ad-hoc signature."
+          fi
+
+          {
+            echo "signed=$SIGNED"
+            echo "notarized=$NOTARIZED"
+            echo "keychain_path=$KEYCHAIN_PATH"
+            echo "notary_key_path=$NOTARY_KEY_PATH"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Package DMG, updater ZIP, CLI ZIP, and SHA256SUMS
+        env:
+          SIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.APPLE_SIGN_IDENTITY || '-' }}
+          APPLE_NOTARY_KEY_PATH: ${{ steps.signing.outputs.notarized == 'true' && steps.signing.outputs.notary_key_path || '' }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: ./scripts/package-release.sh --bin-dir build/universal --out-dir build/release
+
+      - name: Clean up temporary signing credentials
+        if: always()
+        run: |
+          security delete-keychain "${{ steps.signing.outputs.keychain_path }}" 2>/dev/null || true
+          rm -f "${{ steps.signing.outputs.notary_key_path }}" "$RUNNER_TEMP/certificate.p12"
+
+      - name: Render Homebrew Cask and Formula
+        run: |
+          ./scripts/render-homebrew.sh \
+            --version "${{ needs.validate.outputs.version }}" \
+            --checksums build/release/SHA256SUMS \
+            --out-dir build/homebrew
+
+      - name: Upload rendered Homebrew tap files
+        uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-tap-files
+          path: build/homebrew
+          retention-days: 1
+
+      - name: Prepare release notes
+        run: |
+          VERSION="${{ needs.validate.outputs.version }}"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "$NOTES_FILE" || true
+
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            echo "Release Broom v${VERSION}." > "$NOTES_FILE"
+          fi
+
+          cat >> "$NOTES_FILE" <<EOF
+
+          ---
+
+          ### Install via Homebrew
+
+          \`\`\`sh
+          # Desktop app + bundled broom CLI
+          brew install --cask nanyuantingfeng/tap/broom
+
+          # Standalone CLI only
+          brew install --formula nanyuantingfeng/tap/broom
+          \`\`\`
+
+          ### Checksums (\`SHA256SUMS\`)
+
+          \`\`\`
+          $(cat build/release/SHA256SUMS)
+          \`\`\`
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+        run: |
+          PRERELEASE_ARGS=()
+          if [[ "$PRERELEASE" == "true" ]]; then
+            PRERELEASE_ARGS+=(--prerelease)
+          fi
+
+          ASSETS=(
+            "build/release/Broom-${VERSION}.dmg"
+            "build/release/Broom-${VERSION}.zip"
+            "build/release/broom-${VERSION}-macos.zip"
+            "build/release/SHA256SUMS"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$TAG" \
+              --title "Broom v${VERSION}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              "${PRERELEASE_ARGS[@]}"
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "Broom v${VERSION}" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              "${PRERELEASE_ARGS[@]}"
+          fi
+
+  publish-homebrew-tap:
+    name: Publish to nanyuantingfeng/homebrew-tap
+    needs: [validate, package-and-release]
+    if: >-
+      needs.validate.outputs.prerelease != 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish_homebrew)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check HOMEBREW_TAP_TOKEN secret
+        id: token
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -n "${TAP_TOKEN:-}" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not set; skipping nanyuantingfeng/homebrew-tap update."
+          fi
+
+      - name: Checkout nanyuantingfeng/homebrew-tap
+        if: steps.token.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: nanyuantingfeng/homebrew-tap
+          ref: main
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Download rendered Homebrew files
+        if: steps.token.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: homebrew-tap-files
+          path: rendered
+
+      - name: Commit and push Casks/broom.rb and Formula/broom.rb
+        if: steps.token.outputs.configured == 'true'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          mkdir -p homebrew-tap/Casks homebrew-tap/Formula
+          cp rendered/Casks/broom.rb homebrew-tap/Casks/broom.rb
+          cp rendered/Formula/broom.rb homebrew-tap/Formula/broom.rb
+
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add Casks/broom.rb Formula/broom.rb
+          if git diff --cached --quiet; then
+            echo "Homebrew tap already up to date for broom ${VERSION}."
+            exit 0
+          fi
+
+          git commit -m "broom ${VERSION}"
+          git push origin main

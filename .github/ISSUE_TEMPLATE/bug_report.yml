@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a bug, false positive, privacy prompt, or inaccurate disk measurement
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! For security vulnerabilities, please follow [SECURITY.md](../../SECURITY.md) instead of opening a public issue.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly, including what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce this issue?
+      placeholder: |
+        1. Open Broom (or run `broom ...`)
+        2. Navigate to ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: broom_version
+    attributes:
+      label: Broom version
+      description: Shown in Settings (⌘,) or via git commit hash if built from source.
+      placeholder: "0.0.1"
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS version and chip
+      placeholder: "macOS 15.x (Apple Silicon / Intel)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: fda
+    attributes:
+      label: Full Disk Access granted?
+      options:
+        - "Yes"
+        - "No"
+        - "Not sure"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, CLI output, or screenshots
+      description: Relevant output from `broom journal`, `broom things`, or screenshots (please redact any sensitive paths).
+      render: shell
