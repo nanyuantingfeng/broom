@@ -81,6 +81,7 @@ impl SettingsView {
 
     /// Elevated macOS inset-grouped row with leading icon badge, label/subtitle, trailing control,
     /// and a clean indented hairline separator.
+    #[allow(clippy::too_many_arguments)]
     fn setting_row(
         icon: IconName,
         tint: Rgba,
@@ -355,7 +356,10 @@ impl Render for SettingsView {
                     if dark { IconName::Moon } else { IconName::Sun },
                     rgb(0x5856d6),
                     l("外观", "Appearance"),
-                    Some(l("跟随系统或手动切换浅色与深色模式", "Match macOS or choose Light / Dark")),
+                    Some(l(
+                        "跟随系统或手动切换浅色与深色模式",
+                        "Match macOS or choose Light / Dark",
+                    )),
                     appearance_picker,
                     false,
                     false,
@@ -365,7 +369,10 @@ impl Render for SettingsView {
                     IconName::Globe,
                     rgb(0x007aff),
                     l("语言", "Language"),
-                    Some(l("界面显示语言，切换后立即生效", "Display language, updates immediately")),
+                    Some(l(
+                        "界面显示语言，切换后立即生效",
+                        "Display language, updates immediately",
+                    )),
                     language_picker,
                     false,
                     false,
@@ -533,7 +540,12 @@ impl Render for SettingsView {
                     .into_any_element(),
             );
         }
-        sections.push(Self::group(l("卸载", "Uninstalling"), helper_rows, None, cx));
+        sections.push(Self::group(
+            l("卸载", "Uninstalling"),
+            helper_rows,
+            None,
+            cx,
+        ));
 
         // 4. Updates & Version
         let checks_sw = Switch::new("checks-switch")

@@ -492,15 +492,17 @@ impl StartupView {
                                         ))
                                         .checked(any_on)
                                         .disabled(group_busy)
-                                        .on_click(cx.listener(move |this, on, _, cx| {
-                                            this.model.update(cx, |m, cx| {
-                                                m.toggle_startup_group(
-                                                    group_items_for_switch.clone(),
-                                                    *on,
-                                                    cx,
-                                                );
-                                            });
-                                        })),
+                                        .on_click(
+                                            cx.listener(move |this, on, _, cx| {
+                                                this.model.update(cx, |m, cx| {
+                                                    m.toggle_startup_group(
+                                                        group_items_for_switch.clone(),
+                                                        *on,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        ),
                                     ),
                             )
                             .child(

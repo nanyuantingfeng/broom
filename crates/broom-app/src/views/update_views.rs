@@ -41,7 +41,10 @@ pub fn update_card(updater: &Entity<Updater>, cx: &App) -> impl IntoElement {
                     "Relaunches when the current scan or cleanup ends",
                 )
             } else {
-                l("已装好，重新打开就能用", "Installed. Relaunch to start using it.")
+                l(
+                    "已装好，重新打开就能用",
+                    "Installed. Relaunch to start using it.",
+                )
             }
         }
         State::Idle => String::new(),
@@ -115,7 +118,11 @@ pub fn update_card(updater: &Entity<Updater>, cx: &App) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .py_1()
-                .child(Spinner::new().with_size(Size::XSmall).color(cx.theme().primary))
+                .child(
+                    Spinner::new()
+                        .with_size(Size::XSmall)
+                        .color(cx.theme().primary),
+                )
                 .into_any_element()
         } else {
             let updater = updater.clone();

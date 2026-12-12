@@ -123,9 +123,11 @@ fn fmt_count(n: u64) -> String {
 }
 
 fn scan_with_progress(roots: &[String], threads: usize) -> Option<ScanTree> {
-    let mut o = ScanOptions::default();
-    o.skip = privacy::roots_to_skip();
-    o.threads = threads;
+    let o = ScanOptions {
+        skip: privacy::roots_to_skip(),
+        threads,
+        ..ScanOptions::default()
+    };
     let start = std::time::Instant::now();
     let is_tty = unsafe { libc::isatty(libc::STDERR_FILENO) != 0 };
     let progress: Option<Box<dyn FnMut(ScanProgress) + Send>> =
@@ -910,12 +912,7 @@ fn main() {
             };
             let n = args.number("n").unwrap_or(25).max(0) as usize;
             println!("{}  {}", tilde(&tree.path(node)), bytes(tree.size(node)));
-            let mut shown = 0;
-            for c in tree.sorted_children(node) {
-                if shown >= n {
-                    break;
-                }
-                shown += 1;
+            for c in tree.sorted_children(node).into_iter().take(n) {
                 print_child(&tree, c);
             }
         }
@@ -1074,7 +1071,7 @@ fn main() {
                 .iter()
                 .filter(|t| t.kind == ThingKind::App)
                 .collect();
-            apps.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+            apps.sort_by_key(|a| std::cmp::Reverse(a.bytes));
             if args.has("json") {
                 let mut v = serde_json::to_value(&apps).unwrap_or(serde_json::Value::Null);
                 if let Some(list) = v.as_array_mut() {
@@ -1273,8 +1270,10 @@ fn main() {
                 .map(|p| expand(p))
                 .unwrap_or_else(|| paths::append(&paths::home_dir(), "workspace"));
             for t in [4usize, 8, 16, 32] {
-                let mut o = ScanOptions::default();
-                o.threads = t;
+                let o = ScanOptions {
+                    threads: t,
+                    ..ScanOptions::default()
+                };
                 let Some(tree) = ScanTree::scan(std::slice::from_ref(&root), None, &o, None, None)
                 else {
                     continue;

@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::fastscan::{
-    F_COLLAPSED, F_DIR, F_PACKAGE, M_CACHEDIR_TAG, M_CARGO_TOML, M_CMAKE, M_GIT, M_GO_MOD, M_GRADLE, M_GEMFILE, M_LOCK_BUN,
-    M_LOCK_NPM, M_LOCK_PNPM, M_LOCK_POETRY, M_LOCK_UV, M_LOCK_YARN, M_PACKAGE_JSON, M_PACKAGE_SWIFT, M_POM_XML, M_PUBSPEC,
-    M_PYPROJECT, M_PYVENV_CFG, M_REQUIREMENTS, M_SETUP_PY, M_XCODEPROJ,
+    F_COLLAPSED, F_DIR, F_PACKAGE, M_CACHEDIR_TAG, M_CARGO_TOML, M_CMAKE, M_GEMFILE, M_GIT,
+    M_GO_MOD, M_GRADLE, M_LOCK_BUN, M_LOCK_NPM, M_LOCK_PNPM, M_LOCK_POETRY, M_LOCK_UV, M_LOCK_YARN,
+    M_PACKAGE_JSON, M_PACKAGE_SWIFT, M_POM_XML, M_PUBSPEC, M_PYPROJECT, M_PYVENV_CFG,
+    M_REQUIREMENTS, M_SETUP_PY, M_XCODEPROJ,
 };
 use crate::fmt::{self, l};
 use crate::insights::ActivitySignal;
-use crate::model::{RecognizeContext, ReclaimAction, ReclaimItem, Thing, ThingKind, Tier};
+use crate::model::{ReclaimAction, ReclaimItem, RecognizeContext, Thing, ThingKind, Tier};
 use crate::paths;
 use crate::shell;
 use crate::tree::{NodeID, ScanTree};
@@ -54,11 +55,30 @@ struct GitStatus {
 }
 
 impl ProjectRecognizer {
-    pub const MANIFEST_MASK: u32 = M_GIT | M_PACKAGE_JSON | M_PYPROJECT | M_CARGO_TOML | M_GO_MOD | M_PACKAGE_SWIFT | M_XCODEPROJ
-        | M_POM_XML | M_GRADLE | M_SETUP_PY | M_GEMFILE | M_PUBSPEC | M_CMAKE;
+    pub const MANIFEST_MASK: u32 = M_GIT
+        | M_PACKAGE_JSON
+        | M_PYPROJECT
+        | M_CARGO_TOML
+        | M_GO_MOD
+        | M_PACKAGE_SWIFT
+        | M_XCODEPROJ
+        | M_POM_XML
+        | M_GRADLE
+        | M_SETUP_PY
+        | M_GEMFILE
+        | M_PUBSPEC
+        | M_CMAKE;
 
-    const SMALL_CACHE_NAMES: [&str; 4] = ["__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"];
-    const JS_BUILD_CACHES: [&str; 6] = [".next", ".nuxt", ".turbo", ".svelte-kit", ".parcel-cache", ".angular"];
+    const SMALL_CACHE_NAMES: [&str; 4] =
+        ["__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"];
+    const JS_BUILD_CACHES: [&str; 6] = [
+        ".next",
+        ".nuxt",
+        ".turbo",
+        ".svelte-kit",
+        ".parcel-cache",
+        ".angular",
+    ];
     const GENERIC_OUTPUTS: [&str; 3] = ["build", "dist", "out"];
 
     pub fn recognize(ctx: &RecognizeContext) -> (Vec<Thing>, Vec<VenvRef>) {
@@ -67,7 +87,11 @@ impl ProjectRecognizer {
         let mut projects: BTreeMap<NodeID, Project> = BTreeMap::new();
 
         // Walk with an explicit stack that carries the owning project.
-        let mut stack: Vec<(NodeID, Option<NodeID>)> = tree.children(ScanTree::ROOT).into_iter().map(|c| (c, None)).collect();
+        let mut stack: Vec<(NodeID, Option<NodeID>)> = tree
+            .children(ScanTree::ROOT)
+            .into_iter()
+            .map(|c| (c, None))
+            .collect();
         while let Some((i, mut owner)) = stack.pop() {
             let n = tree.node(i);
             if n.flags() & F_DIR == 0 {
@@ -105,7 +129,10 @@ impl ProjectRecognizer {
                 if let Some(o) = owner
                     && name == ".git"
                 {
-                    Self::bump_source(projects.get_mut(&o).expect("owner is a project"), n.t_newest());
+                    Self::bump_source(
+                        projects.get_mut(&o).expect("owner is a project"),
+                        n.t_newest(),
+                    );
                 }
                 continue;
             }
@@ -117,7 +144,13 @@ impl ProjectRecognizer {
             {
                 projects.insert(
                     i,
-                    Project { node: i, path: path.clone(), artifacts: Vec::new(), small_caches: Vec::new(), newest_source: 0 },
+                    Project {
+                        node: i,
+                        path: path.clone(),
+                        artifacts: Vec::new(),
+                        small_caches: Vec::new(),
+                        newest_source: 0,
+                    },
                 );
                 owner = Some(i);
             }
@@ -149,10 +182,15 @@ impl ProjectRecognizer {
             if p.newest_source > 0 {
                 let d = p.newest_source as f64;
                 if activity.as_ref().is_none_or(|a| d > a.date) {
-                    activity = Some(ActivitySignal { date: d, source: l("文件改动", "file changes") });
+                    activity = Some(ActivitySignal {
+                        date: d,
+                        source: l("文件改动", "file changes"),
+                    });
                 }
             }
-            let days = ctx.days_since(activity.as_ref().map(|a| a.date)).unwrap_or(i64::MAX);
+            let days = ctx
+                .days_since(activity.as_ref().map(|a| a.date))
+                .unwrap_or(i64::MAX);
             let sleeping = days >= ctx.sleep_after_days;
             let mut items: Vec<ReclaimItem> = Vec::new();
             for a in &p.artifacts {
@@ -160,7 +198,9 @@ impl ProjectRecognizer {
                 let path = tree.path(a.node);
                 let mut a = a.clone();
                 if a.needs_git_check {
-                    let Some(g) = git_results.get(&a.node) else { continue }; // too small to list
+                    let Some(g) = git_results.get(&a.node) else {
+                        continue;
+                    }; // too small to list
                     a = Self::git_checked(&a, *g);
                 }
                 let recent = n.t_newest() > 0 && (ctx.now - n.t_newest() as f64) < 7.0 * 86400.0;
@@ -197,7 +237,10 @@ impl ProjectRecognizer {
                 }
                 if recent {
                     let d = fmt::stamp(n.t_newest() as f64, ctx.now);
-                    item.warnings.push(l(&format!("{d} 还有改动，所以没预选"), &format!("changed {d}, so not preselected")));
+                    item.warnings.push(l(
+                        &format!("{d} 还有改动，所以没预选"),
+                        &format!("changed {d}, so not preselected"),
+                    ));
                 }
                 if a.kind == "venv" {
                     venvs.push(VenvRef {
@@ -214,7 +257,10 @@ impl ProjectRecognizer {
                 let paths: Vec<String> = p.small_caches.iter().map(|&c| tree.path(c)).collect();
                 items.push(ReclaimItem::new(
                     format!("pycache:{}", p.path),
-                    l(&format!("Python 缓存 ×{}", paths.len()), &format!("Python caches ×{}", paths.len())),
+                    l(
+                        &format!("Python 缓存 ×{}", paths.len()),
+                        &format!("Python caches ×{}", paths.len()),
+                    ),
                     None,
                     small_bytes,
                     None,
@@ -242,7 +288,10 @@ impl ProjectRecognizer {
                     if days == i64::MAX {
                         l("沉睡 很久", "asleep for a long time")
                     } else {
-                        l(&format!("沉睡 {days} 天"), &format!("asleep for {days} days"))
+                        l(
+                            &format!("沉睡 {days} 天"),
+                            &format!("asleep for {days} days"),
+                        )
                     }
                 }),
                 items,
@@ -327,8 +376,10 @@ impl ProjectRecognizer {
                 needs_git_check: false,
             };
             if !locked {
-                a.warnings
-                    .push(l("没有锁文件，重装后的版本可能不同", "no lockfile: reinstall may resolve different versions"));
+                a.warnings.push(l(
+                    "没有锁文件，重装后的版本可能不同",
+                    "no lockfile: reinstall may resolve different versions",
+                ));
             }
             return Some(a);
         }
@@ -356,13 +407,21 @@ impl ProjectRecognizer {
                 needs_git_check: false,
             };
             if !locked {
-                a.warnings
-                    .push(l("没有 uv.lock / poetry.lock，重建的依赖版本可能不同", "no uv.lock / poetry.lock: rebuilt versions may differ"));
+                a.warnings.push(l(
+                    "没有 uv.lock / poetry.lock，重建的依赖版本可能不同",
+                    "no uv.lock / poetry.lock: rebuilt versions may differ",
+                ));
             }
             return Some(a);
         }
-        if name == "target" && (n.markers() & M_CACHEDIR_TAG != 0 || pm & (M_CARGO_TOML | M_POM_XML) != 0) {
-            let restore = if pm & M_POM_XML != 0 { "mvn package" } else { "cargo build" };
+        if name == "target"
+            && (n.markers() & M_CACHEDIR_TAG != 0 || pm & (M_CARGO_TOML | M_POM_XML) != 0)
+        {
+            let restore = if pm & M_POM_XML != 0 {
+                "mvn package"
+            } else {
+                "cargo build"
+            };
             return Some(Artifact {
                 node: i,
                 kind: "target".to_string(),
@@ -420,7 +479,11 @@ impl ProjectRecognizer {
             if Self::subtree_has_media(tree, i) {
                 return None;
             }
-            let restore = if pm & M_PACKAGE_JSON != 0 { Some("npm run build".to_string()) } else { None };
+            let restore = if pm & M_PACKAGE_JSON != 0 {
+                Some("npm run build".to_string())
+            } else {
+                None
+            };
             return Some(Artifact {
                 node: i,
                 kind: name.to_string(),
@@ -454,7 +517,14 @@ impl ProjectRecognizer {
                 .map(|c| {
                     s.spawn(move || {
                         let ignored = shell::run_full(
-                            &["git".into(), "-C".into(), c.2.clone(), "check-ignore".into(), "-q".into(), c.1.clone()],
+                            &[
+                                "git".into(),
+                                "-C".into(),
+                                c.2.clone(),
+                                "check-ignore".into(),
+                                "-q".into(),
+                                c.1.clone(),
+                            ],
                             Some(&c.2),
                             10.0,
                             &[],
@@ -462,7 +532,14 @@ impl ProjectRecognizer {
                         )
                         .ok();
                         let tracked = shell::run_full(
-                            &["git".into(), "-C".into(), c.2.clone(), "ls-files".into(), "--".into(), c.1.clone()],
+                            &[
+                                "git".into(),
+                                "-C".into(),
+                                c.2.clone(),
+                                "ls-files".into(),
+                                "--".into(),
+                                c.1.clone(),
+                            ],
                             Some(&c.2),
                             20.0,
                             &[],
@@ -491,9 +568,15 @@ impl ProjectRecognizer {
         } else {
             a.strong = false;
             a.warnings.push(if g.tracked {
-                l("里面有 git 跟踪的文件，不会删", "contains git-tracked files")
+                l(
+                    "里面有 git 跟踪的文件，不会删",
+                    "contains git-tracked files",
+                )
             } else {
-                l("没有被 git 忽略，可能不是构建产物", "not ignored by git: may not be a build output")
+                l(
+                    "没有被 git 忽略，可能不是构建产物",
+                    "not ignored by git: may not be a build output",
+                )
             });
         }
         a
@@ -501,13 +584,24 @@ impl ProjectRecognizer {
 
     fn reason(kind: &str) -> String {
         match kind {
-            "node_modules" => l("npm 依赖，可以按锁文件重新安装", "npm dependencies, reinstallable from the lockfile"),
-            "venv" => l("Python 虚拟环境，可以重建", "Python virtualenv, can be recreated"),
-            "target" => l("Rust/Java 编译产物，重新编译即可", "Rust/Java build output, rebuilt by compiling"),
+            "node_modules" => l(
+                "npm 依赖，可以按锁文件重新安装",
+                "npm dependencies, reinstallable from the lockfile",
+            ),
+            "venv" => l(
+                "Python 虚拟环境，可以重建",
+                "Python virtualenv, can be recreated",
+            ),
+            "target" => l(
+                "Rust/Java 编译产物，重新编译即可",
+                "Rust/Java build output, rebuilt by compiling",
+            ),
             ".build" => l("SwiftPM 编译产物", "SwiftPM build output"),
             ".gradle" => l("Gradle 缓存", "Gradle cache"),
             ".dart_tool" => l("Dart/Flutter 工具缓存", "Dart/Flutter tool cache"),
-            kind if Self::JS_BUILD_CACHES.contains(&kind) => l("前端构建缓存", "front-end build cache"),
+            kind if Self::JS_BUILD_CACHES.contains(&kind) => {
+                l("前端构建缓存", "front-end build cache")
+            }
             _ => l("构建输出，被 git 忽略", "build output ignored by git"),
         }
     }
@@ -531,15 +625,22 @@ pub(crate) mod fx {
     impl Fixture {
         pub(crate) fn new(name: &str) -> Fixture {
             static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+            let nanos = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
             let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let id = format!("{:08x}", (nanos as u32) ^ seq.rotate_left(16));
+            let id = format!("{:08x}", nanos ^ seq.rotate_left(16));
             let mut tmp = std::env::temp_dir().to_string_lossy().into_owned();
             if !tmp.ends_with('/') {
                 tmp.push('/');
             }
             let base = format!("{tmp}smd-tests/{id}");
-            let root = format!("{base}/{}", name.chars().filter(|c| c.is_alphanumeric()).collect::<String>());
+            let root = format!(
+                "{base}/{}",
+                name.chars()
+                    .filter(|c| c.is_alphanumeric())
+                    .collect::<String>()
+            );
             std::fs::create_dir_all(&root).expect("fixture folder");
             Fixture { root, base }
         }
@@ -592,7 +693,14 @@ pub(crate) mod fx {
         }
 
         pub(crate) fn scan(&self) -> ScanTree {
-            ScanTree::scan(&[self.root.clone()], None, &ScanOptions::default(), None, None).expect("scan")
+            ScanTree::scan(
+                std::slice::from_ref(&self.root),
+                None,
+                &ScanOptions::default(),
+                None,
+                None,
+            )
+            .expect("scan")
         }
     }
 
@@ -608,7 +716,11 @@ mod tests {
     use super::*;
     use crate::insights::ActivityIndex;
 
-    fn context<'a>(tree: &'a ScanTree, activity: &'a ActivityIndex, sleep: i64) -> RecognizeContext<'a> {
+    fn context<'a>(
+        tree: &'a ScanTree,
+        activity: &'a ActivityIndex,
+        sleep: i64,
+    ) -> RecognizeContext<'a> {
         let mut c = RecognizeContext::new(tree, activity, fmt::now(), sleep, paths::home_dir());
         c.allow_any_path = true;
         c
@@ -626,15 +738,23 @@ mod tests {
         f.file("proj/py/.venv/pyvenv.cfg", 0, Some("home = /usr/bin"));
         f.file("proj/py/.venv/lib/site.bin", 30, None);
         f.file("proj/rs/Cargo.toml", 0, Some("[package]"));
-        f.file("proj/rs/target/CACHEDIR.TAG", 0, Some("Signature: 8a477f597d28d172789f06886806bc55"));
+        f.file(
+            "proj/rs/target/CACHEDIR.TAG",
+            0,
+            Some("Signature: 8a477f597d28d172789f06886806bc55"),
+        );
         f.file("proj/rs/target/debug/app", 30, None);
         f.file("proj/other/target/data.bin", 30, None); // not a Rust project: keep
         f.age(120);
         let activity = ActivityIndex::new();
         let (things, venvs) = ProjectRecognizer::recognize(&context(&f.scan(), &activity, 30));
         let p = things.first().expect("a project");
-        let by_kind: BTreeMap<&str, &ReclaimItem> = p.items.iter().map(|i| (i.label.as_str(), i)).collect();
-        assert_eq!(by_kind["node_modules"].restore.as_deref(), Some("pnpm install"));
+        let by_kind: BTreeMap<&str, &ReclaimItem> =
+            p.items.iter().map(|i| (i.label.as_str(), i)).collect();
+        assert_eq!(
+            by_kind["node_modules"].restore.as_deref(),
+            Some("pnpm install")
+        );
         assert_eq!(by_kind["venv"].restore.as_deref(), Some("uv sync"));
         assert_eq!(by_kind["target"].restore.as_deref(), Some("cargo build"));
         assert_eq!(p.items.iter().filter(|i| i.label == "target").count(), 1);
@@ -651,7 +771,9 @@ mod tests {
         f.file("proj/node_modules/x/big.bin", 30, None);
         let activity = ActivityIndex::new();
         let (things, _) = ProjectRecognizer::recognize(&context(&f.scan(), &activity, 30));
-        let any_pre = things.first().is_some_and(|t| t.items.iter().any(|i| i.preselected));
+        let any_pre = things
+            .first()
+            .is_some_and(|t| t.items.iter().any(|i| i.preselected));
         assert!(!any_pre);
     }
 
@@ -666,22 +788,41 @@ mod tests {
         f.file("work/proj/package-lock.json", 0, Some("{}"));
         f.file("work/proj/node_modules/x/big.bin", 30, None);
         f.file(".vscode-server/extensions/ext/package.json", 0, Some("{}"));
-        f.file(".vscode-server/extensions/ext/package-lock.json", 0, Some("{}"));
-        f.file(".vscode-server/extensions/ext/node_modules/y/big.bin", 30, None);
+        f.file(
+            ".vscode-server/extensions/ext/package-lock.json",
+            0,
+            Some("{}"),
+        );
+        f.file(
+            ".vscode-server/extensions/ext/node_modules/y/big.bin",
+            30,
+            None,
+        );
         f.file("Offload/bun/install/global/package.json", 0, Some("{}"));
         f.file("Offload/bun/install/global/bun.lock", 0, Some("{}"));
-        f.file("Offload/bun/install/global/node_modules/z/big.bin", 30, None);
+        f.file(
+            "Offload/bun/install/global/node_modules/z/big.bin",
+            30,
+            None,
+        );
         f.age(120);
         let tree = f.scan();
         let activity = ActivityIndex::new();
         let mut ctx = context(&tree, &activity, 30);
         // As on an external disk: the disk's top-level hidden folders are left out.
         if let Some(root) = tree.find(&f.root) {
-            ctx.off_limits =
-                tree.children(root).into_iter().filter(|&c| tree.name(c).starts_with('.')).map(|c| tree.path(c)).collect();
+            ctx.off_limits = tree
+                .children(root)
+                .into_iter()
+                .filter(|&c| tree.name(c).starts_with('.'))
+                .map(|c| tree.path(c))
+                .collect();
         }
         let (projects, _) = ProjectRecognizer::recognize(&ctx);
-        assert_eq!(projects.iter().map(|t| t.path.clone()).collect::<Vec<_>>(), vec![Some(f.path("work/proj"))]);
+        assert_eq!(
+            projects.iter().map(|t| t.path.clone()).collect::<Vec<_>>(),
+            vec![Some(f.path("work/proj"))]
+        );
         assert!(projects[0].items[0].preselected);
     }
 }

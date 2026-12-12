@@ -15,7 +15,7 @@ use gpui_kit::*;
 use disk_core::fmt::{bytes as fmt_bytes, l};
 use disk_core::model::ThingKind;
 
-use crate::app_model::{kind_color, Alert, AppModel, ForceQuitPrompt, Page, Section};
+use crate::app_model::{Alert, AppModel, ForceQuitPrompt, Page, Section, kind_color};
 use crate::preferences::Appearance;
 use crate::updater::Updater;
 use crate::views::category::CategoryView;
@@ -127,7 +127,10 @@ impl RootView {
             return div()
                 .id("first-scan")
                 .size_full()
-                .child(crate::views::components::first_scan_view(model.read(cx), cx))
+                .child(crate::views::components::first_scan_view(
+                    model.read(cx),
+                    cx,
+                ))
                 .into_any_element();
         }
         match page {
@@ -223,7 +226,12 @@ impl RootView {
         }
     }
 
-    fn render_sidebar_row(&self, row: SidebarRow, active: &Page, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar_row(
+        &self,
+        row: SidebarRow,
+        active: &Page,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = *active == row.page;
         let icon_color: Hsla = if selected {
             cx.theme().primary_foreground
@@ -322,9 +330,15 @@ impl RootView {
     fn render_sidebar(&self, active: &Page, cx: &mut Context<Self>) -> AnyElement {
         let m = self.model.read(cx);
         let overview_row = self.section_row(Section::Overview, m);
-        let reclaim_rows: Vec<SidebarRow> = Section::RECLAIM.iter().map(|&s| self.section_row(s, m)).collect();
+        let reclaim_rows: Vec<SidebarRow> = Section::RECLAIM
+            .iter()
+            .map(|&s| self.section_row(s, m))
+            .collect();
         let browser_row = self.section_row(Section::Browsers, m);
-        let explore_rows: Vec<SidebarRow> = Section::EXPLORE.iter().map(|&s| self.section_row(s, m)).collect();
+        let explore_rows: Vec<SidebarRow> = Section::EXPLORE
+            .iter()
+            .map(|&s| self.section_row(s, m))
+            .collect();
         let ext_rows: Vec<SidebarRow> = m
             .externals
             .iter()
@@ -380,13 +394,17 @@ impl RootView {
             items.push(self.render_sidebar_row(r, active, cx));
         }
         if has_externals {
-            items.push(Self::sidebar_group_label(l("外接磁盘", "External Disks"), cx));
+            items.push(Self::sidebar_group_label(
+                l("外接磁盘", "External Disks"),
+                cx,
+            ));
             for r in ext_rows {
                 items.push(self.render_sidebar_row(r, active, cx));
             }
         }
 
-        let update_card = has_update.then(|| crate::views::update_views::update_card(&self.updater, cx));
+        let update_card =
+            has_update.then(|| crate::views::update_views::update_card(&self.updater, cx));
 
         div()
             .w(px(232.))
@@ -594,7 +612,11 @@ impl RootView {
                             .ghost()
                             .small()
                             .rounded(px(999.))
-                            .icon(if is_dark { IconName::Sun } else { IconName::Moon })
+                            .icon(if is_dark {
+                                IconName::Sun
+                            } else {
+                                IconName::Moon
+                            })
                             .tooltip(if is_dark {
                                 l("切换到浅色外观", "Switch to Light Mode")
                             } else {
@@ -714,7 +736,11 @@ impl RootView {
             .into_any_element()
     }
 
-    fn render_force_quit_modal(&self, prompt: ForceQuitPrompt, cx: &mut Context<Self>) -> AnyElement {
+    fn render_force_quit_modal(
+        &self,
+        prompt: ForceQuitPrompt,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let model_skip = self.model.clone();
         let model_quit = self.model.clone();
         let scrim = if cx.theme().mode.is_dark() {
@@ -960,6 +986,8 @@ impl Render for RootView {
             // Alert dialog (above everything else).
             .when_some(alert, |d, a| d.child(self.render_alert_modal(a, cx)))
             // Force-quit prompt (during Clean Run).
-            .when_some(force_quit, |d, fq| d.child(self.render_force_quit_modal(fq, cx)))
+            .when_some(force_quit, |d, fq| {
+                d.child(self.render_force_quit_modal(fq, cx))
+            })
     }
 }

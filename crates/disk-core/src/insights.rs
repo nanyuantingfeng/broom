@@ -180,16 +180,15 @@ impl ActivityIndex {
                 when = t.trim().parse::<f64>().ok();
             } else if line.starts_with("  paths:") {
                 in_paths = true;
-            } else if in_paths {
-                if let (Some(p), Some(w)) = (line.strip_prefix("    - "), when)
-                    && expand(p).starts_with('/')
-                {
-                    self.path_hits.push(PathHit {
-                        path: expand(p),
-                        date: w,
-                        source: "shell".into(),
-                    });
-                }
+            } else if in_paths
+                && let (Some(p), Some(w)) = (line.strip_prefix("    - "), when)
+                && expand(p).starts_with('/')
+            {
+                self.path_hits.push(PathHit {
+                    path: expand(p),
+                    date: w,
+                    source: "shell".into(),
+                });
             }
         }
         if let Some(c) = cmd.take() {

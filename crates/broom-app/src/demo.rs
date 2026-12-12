@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use disk_core::firmlinks;
-use disk_core::fmt::{self, l, Timestamp};
+use disk_core::fmt::{self, Timestamp, l};
 use disk_core::guards;
 use disk_core::model::{ReclaimAction, ReclaimItem, Report, Thing, ThingKind, Tier};
 use disk_core::paths;
@@ -90,23 +90,33 @@ impl DemoData {
             free: gb(612.0),
         };
         let ago = |days: f64| now - days * 86400.0;
-        let art = |path: String, kind: &str, size: f64, restore: &str, pre: bool, reason: String| {
-            ReclaimItem::new(
-                format!("art:{path}"),
-                kind,
-                Some(path.clone()),
-                gb(size),
-                None,
-                Tier::Regenerable,
-                ReclaimAction::Delete { path },
-                Some(restore.to_string()),
-                reason,
-                pre,
-            )
-        };
-        let npm = l("npm 依赖，可以按锁文件重新安装", "npm dependencies, reinstallable from the lockfile");
-        let rust = l("Rust/Java 编译产物，重新编译即可", "Rust/Java build output, rebuilt by compiling");
-        let py = l("Python 虚拟环境，可以重建", "Python virtualenv, can be recreated");
+        let art =
+            |path: String, kind: &str, size: f64, restore: &str, pre: bool, reason: String| {
+                ReclaimItem::new(
+                    format!("art:{path}"),
+                    kind,
+                    Some(path.clone()),
+                    gb(size),
+                    None,
+                    Tier::Regenerable,
+                    ReclaimAction::Delete { path },
+                    Some(restore.to_string()),
+                    reason,
+                    pre,
+                )
+            };
+        let npm = l(
+            "npm 依赖，可以按锁文件重新安装",
+            "npm dependencies, reinstallable from the lockfile",
+        );
+        let rust = l(
+            "Rust/Java 编译产物，重新编译即可",
+            "Rust/Java build output, rebuilt by compiling",
+        );
+        let py = l(
+            "Python 虚拟环境，可以重建",
+            "Python virtualenv, can be recreated",
+        );
         let p = format!("{root}/Projects/");
         let film = format!("{root}/Films/harbor-documentary");
         let client = format!("{p}client-portal-2024");
@@ -116,7 +126,14 @@ impl DemoData {
                 activity_source: Some(l("文件改动", "file changes")),
                 detail: Some(l("沉睡 412 天", "asleep for 412 days")),
                 items: vec![
-                    art(format!("{client}/node_modules"), "node_modules", 4.1, "npm ci", true, npm),
+                    art(
+                        format!("{client}/node_modules"),
+                        "node_modules",
+                        4.1,
+                        "npm ci",
+                        true,
+                        npm,
+                    ),
                     art(
                         format!("{client}/dist"),
                         "dist",
@@ -126,19 +143,45 @@ impl DemoData {
                         l("构建输出，被 git 忽略", "build output ignored by git"),
                     ),
                 ],
-                ..Thing::new(format!("project:{client}"), ThingKind::Project, "client-portal-2024", Some(client), gb(6.8))
+                ..Thing::new(
+                    format!("project:{client}"),
+                    ThingKind::Project,
+                    "client-portal-2024",
+                    Some(client),
+                    gb(6.8),
+                )
             },
             Thing {
                 last_active: Some(ago(198.0)),
                 activity_source: Some("Claude Code".into()),
                 detail: Some(l("沉睡 198 天", "asleep for 198 days")),
-                items: vec![art(format!("{p}tile-engine/target"), "target", 12.6, "cargo build", true, rust)],
-                ..Thing::new(format!("project:{p}tile-engine"), ThingKind::Project, "tile-engine", Some(format!("{p}tile-engine")), gb(14.2))
+                items: vec![art(
+                    format!("{p}tile-engine/target"),
+                    "target",
+                    12.6,
+                    "cargo build",
+                    true,
+                    rust,
+                )],
+                ..Thing::new(
+                    format!("project:{p}tile-engine"),
+                    ThingKind::Project,
+                    "tile-engine",
+                    Some(format!("{p}tile-engine")),
+                    gb(14.2),
+                )
             },
             Thing {
                 last_active: Some(ago(12.0)),
                 activity_source: Some("Codex".into()),
-                items: vec![art(format!("{p}speech-dataset-tools/.venv"), "venv", 4.4, "uv sync", false, py)],
+                items: vec![art(
+                    format!("{p}speech-dataset-tools/.venv"),
+                    "venv",
+                    4.4,
+                    "uv sync",
+                    false,
+                    py,
+                )],
                 ..Thing::new(
                     format!("project:{p}speech-dataset-tools"),
                     ThingKind::Project,
@@ -198,7 +241,11 @@ impl DemoData {
         }
         let tree = ScanTree::synthetic(root, &folders, &folded, ago(3.0));
         let report = Report::new(now - 20.0 * 60.0, v.total, v.free, v.used(), things);
-        ExternalDemo { volume: v, report, tree: tree.map(Arc::new) }
+        ExternalDemo {
+            volume: v,
+            report,
+            tree: tree.map(Arc::new),
+        }
     }
 }
 
@@ -208,7 +255,10 @@ fn gb(x: f64) -> u64 {
 
 /// `.command(argv:cwd: nil)`.
 fn command(argv: &[&str]) -> ReclaimAction {
-    ReclaimAction::Command { argv: argv.iter().copied().map(String::from).collect(), cwd: None }
+    ReclaimAction::Command {
+        argv: argv.iter().copied().map(String::from).collect(),
+        cwd: None,
+    }
 }
 
 struct Builder {
@@ -249,7 +299,12 @@ struct Profile<'a> {
 
 impl Builder {
     fn new(now: Timestamp) -> Builder {
-        Builder { now, h: paths::home_dir(), things: Vec::new(), app_folders: HashMap::new() }
+        Builder {
+            now,
+            h: paths::home_dir(),
+            things: Vec::new(),
+            app_folders: HashMap::new(),
+        }
     }
 
     fn ago(&self, days: f64) -> Timestamp {
@@ -270,9 +325,18 @@ impl Builder {
         warnings: Vec<String>,
     ) -> ReclaimItem {
         let reason = match kind {
-            "node_modules" => l("npm 依赖，可以按锁文件重新安装", "npm dependencies, reinstallable from the lockfile"),
-            "venv" => l("Python 虚拟环境，可以重建", "Python virtualenv, can be recreated"),
-            "target" => l("Rust/Java 编译产物，重新编译即可", "Rust/Java build output, rebuilt by compiling"),
+            "node_modules" => l(
+                "npm 依赖，可以按锁文件重新安装",
+                "npm dependencies, reinstallable from the lockfile",
+            ),
+            "venv" => l(
+                "Python 虚拟环境，可以重建",
+                "Python virtualenv, can be recreated",
+            ),
+            "target" => l(
+                "Rust/Java 编译产物，重新编译即可",
+                "Rust/Java build output, rebuilt by compiling",
+            ),
             ".build" => l("SwiftPM 编译产物", "SwiftPM build output"),
             ".next" => l("前端构建缓存", "front-end build cache"),
             _ => l("构建输出，被 git 忽略", "build output ignored by git"),
@@ -295,14 +359,23 @@ impl Builder {
 
     fn shared(&self, size: f64) -> String {
         l(
-            &format!("其中 {} 和别处共享（克隆或硬链接），单删这一项腾不出来", fmt::bytes(gb(size))),
-            &format!("{} is shared with other places and stays allocated", fmt::bytes(gb(size))),
+            &format!(
+                "其中 {} 和别处共享（克隆或硬链接），单删这一项腾不出来",
+                fmt::bytes(gb(size))
+            ),
+            &format!(
+                "{} is shared with other places and stays allocated",
+                fmt::bytes(gb(size))
+            ),
         )
     }
 
     fn recent(&self) -> String {
         let d = fmt::stamp(fmt::now() - 2.0 * 86400.0 - 3.0 * 3600.0, fmt::now());
-        l(&format!("{d} 还有改动，所以没预选"), &format!("changed {d}, so not preselected"))
+        l(
+            &format!("{d} 还有改动，所以没预选"),
+            &format!("changed {d}, so not preselected"),
+        )
     }
 
     fn project(&mut self, name: &str, size: f64, days: i64, source: &str, items: Vec<ReclaimItem>) {
@@ -310,9 +383,20 @@ impl Builder {
         self.things.push(Thing {
             last_active: Some(self.ago(days as f64 + 0.3)),
             activity_source: Some(source.to_string()),
-            detail: (days >= 30).then(|| l(&format!("沉睡 {days} 天"), &format!("asleep for {days} days"))),
+            detail: (days >= 30).then(|| {
+                l(
+                    &format!("沉睡 {days} 天"),
+                    &format!("asleep for {days} days"),
+                )
+            }),
             items,
-            ..Thing::new(format!("project:{path}"), ThingKind::Project, name, Some(path), gb(size))
+            ..Thing::new(
+                format!("project:{path}"),
+                ThingKind::Project,
+                name,
+                Some(path),
+                gb(size),
+            )
         });
     }
 
@@ -325,9 +409,33 @@ impl Builder {
             74,
             "Claude Code",
             vec![
-                self.artifact(format!("{w}pixel-forge/target"), "target", 18.4, None, Some("cargo build"), true, Vec::new()),
-                self.artifact(format!("{w}pixel-forge/web/node_modules"), "node_modules", 1.3, None, Some("pnpm install"), true, Vec::new()),
-                self.artifact(format!("{w}pixel-forge/web/.next"), ".next", 0.62, None, Some("npm run build"), true, Vec::new()),
+                self.artifact(
+                    format!("{w}pixel-forge/target"),
+                    "target",
+                    18.4,
+                    None,
+                    Some("cargo build"),
+                    true,
+                    Vec::new(),
+                ),
+                self.artifact(
+                    format!("{w}pixel-forge/web/node_modules"),
+                    "node_modules",
+                    1.3,
+                    None,
+                    Some("pnpm install"),
+                    true,
+                    Vec::new(),
+                ),
+                self.artifact(
+                    format!("{w}pixel-forge/web/.next"),
+                    ".next",
+                    0.62,
+                    None,
+                    Some("npm run build"),
+                    true,
+                    Vec::new(),
+                ),
             ],
         );
         self.project(
@@ -405,14 +513,30 @@ impl Builder {
             5.1,
             9,
             "Claude Code",
-            vec![self.artifact(format!("{w}comfy-workflows/.venv"), "venv", 4.6, None, Some("uv sync"), false, Vec::new())],
+            vec![self.artifact(
+                format!("{w}comfy-workflows/.venv"),
+                "venv",
+                4.6,
+                None,
+                Some("uv sync"),
+                false,
+                Vec::new(),
+            )],
         );
         self.project(
             "habit-tracker-ios",
             4.0,
             133,
             &files,
-            vec![self.artifact(format!("{w}habit-tracker-ios/.build"), ".build", 3.4, None, Some("swift build"), true, Vec::new())],
+            vec![self.artifact(
+                format!("{w}habit-tracker-ios/.build"),
+                ".build",
+                3.4,
+                None,
+                Some("swift build"),
+                true,
+                Vec::new(),
+            )],
         );
         self.project(
             "agent-playground",
@@ -442,21 +566,43 @@ impl Builder {
                     None,
                     Some("npm install"),
                     false,
-                    vec![l("没有锁文件，重装后的版本可能不同", "no lockfile: reinstall may resolve different versions")],
+                    vec![l(
+                        "没有锁文件，重装后的版本可能不同",
+                        "no lockfile: reinstall may resolve different versions",
+                    )],
                 ),
-                self.artifact(format!("{w}landing-page-2025/dist"), "dist", 0.12, None, Some("npm run build"), true, Vec::new()),
+                self.artifact(
+                    format!("{w}landing-page-2025/dist"),
+                    "dist",
+                    0.12,
+                    None,
+                    Some("npm run build"),
+                    true,
+                    Vec::new(),
+                ),
             ],
         );
     }
 
     // MARK: media
 
-    fn frames(&self, path: String, count: i64, size: f64, video: String, pre: bool, warnings: Vec<String>) -> ReclaimItem {
+    fn frames(
+        &self,
+        path: String,
+        count: i64,
+        size: f64,
+        video: String,
+        pre: bool,
+        warnings: Vec<String>,
+    ) -> ReclaimItem {
         ReclaimItem {
             warnings,
             ..ReclaimItem::new(
                 format!("frames:{path}"),
-                l(&format!("渲染帧 {count} 张"), &format!("{count} rendered frames")),
+                l(
+                    &format!("渲染帧 {count} 张"),
+                    &format!("{count} rendered frames"),
+                ),
                 Some(path.clone()),
                 gb(size),
                 None,
@@ -464,8 +610,14 @@ impl Builder {
                 ReclaimAction::Delete { path },
                 Some(l("用原工程重新渲染", "re-render from the source project")),
                 l(
-                    &format!("成片已存在：{}（帧数与时长 × 帧率吻合）", fmt::tilde(&video)),
-                    &format!("final video exists: {} (frame count matches duration × fps)", fmt::tilde(&video)),
+                    &format!(
+                        "成片已存在：{}（帧数与时长 × 帧率吻合）",
+                        fmt::tilde(&video)
+                    ),
+                    &format!(
+                        "final video exists: {} (frame count matches duration × fps)",
+                        fmt::tilde(&video)
+                    ),
                 ),
                 pre,
             )
@@ -495,7 +647,10 @@ impl Builder {
                     Tier::Yours,
                     ReclaimAction::Trash { path: stills },
                     None,
-                    l("像渲染帧，但没找到对应的成片，按你的文件处理", "looks like frames, but no matching final video was found"),
+                    l(
+                        "像渲染帧，但没找到对应的成片，按你的文件处理",
+                        "looks like frames, but no matching final video was found",
+                    ),
                     false,
                 ),
             ],
@@ -517,12 +672,18 @@ impl Builder {
                 8.2,
                 format!("{ep}/out/explainer-ep3.mp4"),
                 false,
-                vec![l(&format!("{d} 刚渲染过，所以没预选"), &format!("rendered {d}, so not preselected"))],
+                vec![l(
+                    &format!("{d} 刚渲染过，所以没预选"),
+                    &format!("rendered {d}, so not preselected"),
+                )],
             )],
             ..Thing::new(
                 format!("media:{ep}"),
                 ThingKind::Media,
-                l("渲染中间帧 · explainer-ep3", "Render frames · explainer-ep3"),
+                l(
+                    "渲染中间帧 · explainer-ep3",
+                    "Render frames · explainer-ep3",
+                ),
                 Some(ep),
                 gb(8.2),
             )
@@ -532,7 +693,16 @@ impl Builder {
     // MARK: dev caches
 
     #[allow(clippy::too_many_arguments)]
-    fn cache(&mut self, id: &str, title: &str, path: &str, size: f64, action: ReclaimAction, reason: String, pre: bool) {
+    fn cache(
+        &mut self,
+        id: &str,
+        title: &str,
+        path: &str,
+        size: f64,
+        action: ReclaimAction,
+        reason: String,
+        pre: bool,
+    ) {
         let item = ReclaimItem::new(
             format!("cache:{id}"),
             title,
@@ -547,7 +717,13 @@ impl Builder {
         );
         self.things.push(Thing {
             items: vec![item],
-            ..Thing::new(format!("cache:{id}"), ThingKind::DevCache, title, Some(path.to_string()), gb(size))
+            ..Thing::new(
+                format!("cache:{id}"),
+                ThingKind::DevCache,
+                title,
+                Some(path.to_string()),
+                gb(size),
+            )
         });
     }
 
@@ -566,7 +742,10 @@ impl Builder {
             Tier::Regenerable,
             command(&["uv", "cache", "prune"]),
             None,
-            l("删除旧版本格式的缓存和没人引用的条目", "drops old-format buckets and unreferenced entries"),
+            l(
+                "删除旧版本格式的缓存和没人引用的条目",
+                "drops old-format buckets and unreferenced entries",
+            ),
             false,
         );
         prune.estimate_is_lower_bound = true;
@@ -579,7 +758,10 @@ impl Builder {
             Tier::Regenerable,
             command(&["uv", "cache", "clean"]),
             None,
-            l("清空整个 uv 缓存，以后装包会重新下载", "empties the whole uv cache; packages are re-downloaded later"),
+            l(
+                "清空整个 uv 缓存，以后装包会重新下载",
+                "empties the whole uv cache; packages are re-downloaded later",
+            ),
             false,
         );
         clean.warnings = vec![l(
@@ -588,29 +770,51 @@ impl Builder {
         )];
         clean.covers = vec!["uv:prune".into()];
         let mut actions: Vec<ReclaimAction> = vec![command(&["uv", "cache", "clean"])];
-        actions.extend(venvs.iter().cloned().map(|path| ReclaimAction::Delete { path }));
+        actions.extend(
+            venvs
+                .iter()
+                .cloned()
+                .map(|path| ReclaimAction::Delete { path }),
+        );
         let mut combo = ReclaimItem::new(
             "uv:combo",
-            l("uv cache clean + 2 个沉睡项目的 .venv", "uv cache clean + 2 sleeping-project venvs"),
+            l(
+                "uv cache clean + 2 个沉睡项目的 .venv",
+                "uv cache clean + 2 sleeping-project venvs",
+            ),
             Some(uv.clone()),
             gb(41.8),
             Some(gb(26.4)),
             Tier::Regenerable,
             ReclaimAction::Compound { actions },
             Some(l("在各项目里运行 uv sync", "run uv sync in each project")),
-            l("缓存和沉睡项目的环境一起清，克隆共享的数据才会真正释放", "clearing the cache together with sleeping venvs frees the cloned data too"),
+            l(
+                "缓存和沉睡项目的环境一起清，克隆共享的数据才会真正释放",
+                "clearing the cache together with sleeping venvs frees the cloned data too",
+            ),
             true,
         );
-        combo.warnings = vec![l("仍有 3.1 GB 被活跃项目的 .venv 引用", "3.1 GB stays referenced by active venvs")];
+        combo.warnings = vec![l(
+            "仍有 3.1 GB 被活跃项目的 .venv 引用",
+            "3.1 GB stays referenced by active venvs",
+        )];
         combo.covers = vec!["uv:prune".into(), "uv:clean".into()];
-        combo.covers.extend(venvs.iter().map(|v| format!("art:{v}")));
+        combo
+            .covers
+            .extend(venvs.iter().map(|v| format!("art:{v}")));
         self.things.push(Thing {
             detail: Some(l(
                 "单清缓存实际腾出 9.6 GB；14.2 GB 与 .venv 共享",
                 "clearing alone frees 9.6 GB; 14.2 GB is shared with venvs",
             )),
             items: vec![prune, clean, combo],
-            ..Thing::new("cache:uv", ThingKind::DevCache, "uv cache", Some(uv), gb(31.5))
+            ..Thing::new(
+                "cache:uv",
+                ThingKind::DevCache,
+                "uv cache",
+                Some(uv),
+                gb(31.5),
+            )
         });
 
         let store = format!("{}/Library/pnpm/store", self.h);
@@ -623,13 +827,22 @@ impl Builder {
             Tier::Regenerable,
             command(&["pnpm", "store", "prune"]),
             None,
-            l("只删除没有项目在用的包", "removes only packages no project references"),
+            l(
+                "只删除没有项目在用的包",
+                "removes only packages no project references",
+            ),
             true,
         );
         pnpm.estimate_is_lower_bound = true;
         self.things.push(Thing {
             items: vec![pnpm],
-            ..Thing::new("cache:pnpm", ThingKind::DevCache, "pnpm store", Some(store), gb(12.3))
+            ..Thing::new(
+                "cache:pnpm",
+                ThingKind::DevCache,
+                "pnpm store",
+                Some(store),
+                gb(12.3),
+            )
         });
 
         self.cache(
@@ -638,7 +851,10 @@ impl Builder {
             &format!("{}/.npm/_cacache", self.h),
             4.1,
             command(&["npm", "cache", "clean", "--force"]),
-            l("npm 下载缓存，需要时会重新下载", "npm download cache, re-downloaded on demand"),
+            l(
+                "npm 下载缓存，需要时会重新下载",
+                "npm download cache, re-downloaded on demand",
+            ),
             true,
         );
         self.cache(
@@ -655,8 +871,13 @@ impl Builder {
             "Cargo registry",
             &format!("{}/.cargo/registry", self.h),
             1.9,
-            ReclaimAction::Delete { path: format!("{}/.cargo/registry", self.h) },
-            l("crate 源码和压缩包，编译时会重新下载", "crate sources, re-downloaded when building"),
+            ReclaimAction::Delete {
+                path: format!("{}/.cargo/registry", self.h),
+            },
+            l(
+                "crate 源码和压缩包，编译时会重新下载",
+                "crate sources, re-downloaded when building",
+            ),
             false,
         );
         self.cache(
@@ -664,8 +885,13 @@ impl Builder {
             "Puppeteer browsers",
             &format!("{}/.cache/puppeteer", self.h),
             1.1,
-            ReclaimAction::Delete { path: format!("{}/.cache/puppeteer", self.h) },
-            l("Puppeteer 下载的浏览器，需要时会重新下载", "browsers downloaded by Puppeteer"),
+            ReclaimAction::Delete {
+                path: format!("{}/.cache/puppeteer", self.h),
+            },
+            l(
+                "Puppeteer 下载的浏览器，需要时会重新下载",
+                "browsers downloaded by Puppeteer",
+            ),
             false,
         );
 
@@ -681,22 +907,52 @@ impl Builder {
                 None,
                 Tier::Regenerable,
                 ReclaimAction::Delete { path },
-                Some(l("Xcode 下次编译时重建", "rebuilt by Xcode on the next build")),
+                Some(l(
+                    "Xcode 下次编译时重建",
+                    "rebuilt by Xcode on the next build",
+                )),
                 if gone {
                     l("对应的工程已经不在了", "its project no longer exists")
                 } else {
-                    l(&format!("Xcode 编译缓存，{used}用过"), &format!("Xcode build cache, last used {used}"))
+                    l(
+                        &format!("Xcode 编译缓存，{used}用过"),
+                        &format!("Xcode build cache, last used {used}"),
+                    )
                 },
                 gone || days >= 30.0,
             )
         };
         self.things.push(Thing {
             items: vec![
-                derived("HabitTracker.xcodeproj", "HabitTracker-bxkqhzdjmfplowaeodfvqurlcpcz", 6.2, true, 140.0),
-                derived("Weather.xcworkspace", "Weather-gzhcwqbyxlnfdmaoeksjtiuvrpqa", 5.3, false, 3.0),
-                derived("PixelForgeMac.xcodeproj", "PixelForgeMac-dqfmlwzhxkcnbtaoyerpsujgvivh", 3.1, false, 65.0),
+                derived(
+                    "HabitTracker.xcodeproj",
+                    "HabitTracker-bxkqhzdjmfplowaeodfvqurlcpcz",
+                    6.2,
+                    true,
+                    140.0,
+                ),
+                derived(
+                    "Weather.xcworkspace",
+                    "Weather-gzhcwqbyxlnfdmaoeksjtiuvrpqa",
+                    5.3,
+                    false,
+                    3.0,
+                ),
+                derived(
+                    "PixelForgeMac.xcodeproj",
+                    "PixelForgeMac-dqfmlwzhxkcnbtaoyerpsujgvivh",
+                    3.1,
+                    false,
+                    65.0,
+                ),
             ],
-            ..Thing::new("cache:deriveddata", ThingKind::DevCache, "Xcode DerivedData", Some(dd), gb(14.6))
+            ..Thing::new(
+                "cache:deriveddata",
+                ThingKind::DevCache,
+                "Xcode DerivedData",
+                Some(dd),
+                gb(14.6),
+            )
         });
 
         let devices = format!("{}/Library/Developer/CoreSimulator/Devices", self.h);
@@ -711,7 +967,10 @@ impl Builder {
                     Tier::Regenerable,
                     command(&["xcrun", "simctl", "delete", "unavailable"]),
                     None,
-                    l("对应的系统版本已经不存在，无法再启动", "their runtime is gone; they can't boot anymore"),
+                    l(
+                        "对应的系统版本已经不存在，无法再启动",
+                        "their runtime is gone; they can't boot anymore",
+                    ),
                     true,
                 ),
                 ReclaimItem::new(
@@ -723,7 +982,10 @@ impl Builder {
                     Tier::Regenerable,
                     command(&["xcrun", "simctl", "delete", "demo-1", "demo-2", "demo-3"]),
                     Some(l("Xcode 里可随时重新创建", "recreate any time in Xcode")),
-                    l("模拟器可以重建，但里面装的 App 和数据会丢", "simulators can be recreated, but their apps and data are lost"),
+                    l(
+                        "模拟器可以重建，但里面装的 App 和数据会丢",
+                        "simulators can be recreated, but their apps and data are lost",
+                    ),
                     false,
                 ),
             ],
@@ -736,7 +998,10 @@ impl Builder {
             )
         });
 
-        let note = l("宿主机上的磁盘镜像会稍后才缩小，执行后实测", "the VM disk image on the Mac shrinks later; measured after running");
+        let note = l(
+            "宿主机上的磁盘镜像会稍后才缩小，执行后实测",
+            "the VM disk image on the Mac shrinks later; measured after running",
+        );
         self.things.push(Thing {
             detail: Some(l(
                 "不会运行 docker system prune：它会删掉停止的容器和本地构建的镜像",
@@ -754,7 +1019,10 @@ impl Builder {
                         Tier::Regenerable,
                         command(&["docker", "builder", "prune", "-f"]),
                         None,
-                        l("镜像构建缓存，下次构建会重新生成", "image build cache, rebuilt on the next build"),
+                        l(
+                            "镜像构建缓存，下次构建会重新生成",
+                            "image build cache, rebuilt on the next build",
+                        ),
                         true,
                     )
                 },
@@ -769,12 +1037,21 @@ impl Builder {
                         Tier::Regenerable,
                         command(&["docker", "image", "prune", "-f"]),
                         None,
-                        l("没有标签、也没有容器在用的旧镜像层", "untagged layers no container uses"),
+                        l(
+                            "没有标签、也没有容器在用的旧镜像层",
+                            "untagged layers no container uses",
+                        ),
                         true,
                     )
                 },
             ],
-            ..Thing::new("cache:docker", ThingKind::DevCache, "Docker / OrbStack", None, gb(9.6))
+            ..Thing::new(
+                "cache:docker",
+                ThingKind::DevCache,
+                "Docker / OrbStack",
+                None,
+                gb(9.6),
+            )
         });
     }
 
@@ -791,7 +1068,10 @@ impl Builder {
             Tier::Regenerable,
             command(&["ollama", "rm", name]),
             Some(format!("ollama pull {name}")),
-            l(&format!("下载于 {pulled}，可以重新 pull"), &format!("pulled {pulled}, can be pulled again")),
+            l(
+                &format!("下载于 {pulled}，可以重新 pull"),
+                &format!("pulled {pulled}, can be pulled again"),
+            ),
             false,
         )
     }
@@ -808,7 +1088,10 @@ impl Builder {
             Tier::Regenerable,
             command(&["hf", "cache", "rm", repo, "-y"]),
             Some(l("用到时会重新下载", "re-downloaded when used")),
-            l(&format!("最后改动 {changed}"), &format!("last changed {changed}")),
+            l(
+                &format!("最后改动 {changed}"),
+                &format!("last changed {changed}"),
+            ),
             false,
         )
     }
@@ -821,7 +1104,13 @@ impl Builder {
                 self.ollama("gemma3:27b", 17.0, 150.0),
                 self.ollama("nomic-embed-text:latest", 0.27, 240.0),
             ],
-            ..Thing::new("model:ollama", ThingKind::Model, "Ollama", Some(ol), gb(37.5))
+            ..Thing::new(
+                "model:ollama",
+                ThingKind::Model,
+                "Ollama",
+                Some(ol),
+                gb(37.5),
+            )
         });
         let hub = format!("{}/.cache/huggingface/hub", self.h);
         self.things.push(Thing {
@@ -829,7 +1118,13 @@ impl Builder {
                 self.hf(&hub, "black-forest-labs/FLUX.1-dev", 23.8, 120.0),
                 self.hf(&hub, "openai/whisper-large-v3", 3.1, 64.0),
             ],
-            ..Thing::new("model:hf", ThingKind::Model, "Hugging Face", Some(hub), gb(27.0))
+            ..Thing::new(
+                "model:hf",
+                ThingKind::Model,
+                "Hugging Face",
+                Some(hub),
+                gb(27.0),
+            )
         });
         let lms = format!("{}/.lmstudio/models", self.h);
         let qwen = format!("{lms}/lmstudio-community/Qwen3-14B-GGUF");
@@ -846,7 +1141,13 @@ impl Builder {
                 l("LM Studio 模型", "LM Studio model"),
                 false,
             )],
-            ..Thing::new("model:lmstudio", ThingKind::Model, "LM Studio", Some(lms), gb(9.0))
+            ..Thing::new(
+                "model:lmstudio",
+                ThingKind::Model,
+                "LM Studio",
+                Some(lms),
+                gb(9.0),
+            )
         });
     }
 
@@ -855,7 +1156,16 @@ impl Builder {
     /// A made-up installed app: `data` are folders under ~/Library (GB), the ones in `caches` it
     /// rebuilds itself.
     fn app(&mut self, a: MadeUpApp<'_>) {
-        let MadeUpApp { name, file, size, days, data, caches, app_store, warnings } = a;
+        let MadeUpApp {
+            name,
+            file,
+            size,
+            days,
+            data,
+            caches,
+            app_store,
+            warnings,
+        } = a;
         let path = format!("/Applications/{file}");
         let lib = format!("{}/Library/", self.h);
         let data_bytes: u64 = data.iter().map(|d| gb(d.1)).sum();
@@ -865,13 +1175,19 @@ impl Builder {
         // A cache inside a data folder is part of it, not extra.
         for (rel, g) in caches.iter().filter(|c| !data.iter().any(|d| d.0 == c.0)) {
             if let Some(outer) = data.iter().find(|d| rel.starts_with(&format!("{}/", d.0))) {
-                let own = self.app_folders.entry(format!("{lib}{}", outer.0)).or_insert(0);
+                let own = self
+                    .app_folders
+                    .entry(format!("{lib}{}", outer.0))
+                    .or_insert(0);
                 *own = own.saturating_sub(gb(*g));
             }
             *self.app_folders.entry(format!("{lib}{rel}")).or_insert(0) += gb(*g);
         }
         let restore = if app_store {
-            l("从 App Store 重新安装；数据可以从废纸篓放回", "reinstall from the App Store; put the data back from the Trash")
+            l(
+                "从 App Store 重新安装；数据可以从废纸篓放回",
+                "reinstall from the App Store; put the data back from the Trash",
+            )
         } else {
             l("从废纸篓放回", "put back from the Trash")
         };
@@ -890,7 +1206,9 @@ impl Builder {
             ),
         );
         let mut actions: Vec<ReclaimAction> = vec![ReclaimAction::Trash { path: path.clone() }];
-        actions.extend(data.iter().map(|d| ReclaimAction::Trash { path: format!("{lib}{}", d.0) }));
+        actions.extend(data.iter().map(|d| ReclaimAction::Trash {
+            path: format!("{lib}{}", d.0),
+        }));
         let mut uninstall = ReclaimItem::new(
             format!("apps:uninstall:{path}"),
             l(&format!("卸载 {name}"), &format!("Uninstall {name}")),
@@ -916,7 +1234,9 @@ impl Builder {
                     caches.iter().map(|c| gb(c.1)).sum(),
                     None,
                     Tier::Regenerable,
-                    ReclaimAction::DeleteAll { paths: caches.iter().map(|c| format!("{lib}{}", c.0)).collect() },
+                    ReclaimAction::DeleteAll {
+                        paths: caches.iter().map(|c| format!("{lib}{}", c.0)).collect(),
+                    },
                     Some(l("应用下次打开时会重建", "rebuilt when the app next runs")),
                     l(
                         "缓存、日志和窗口状态，删掉后应用会自己重建；应用和你的数据都留着",
@@ -933,7 +1253,13 @@ impl Builder {
             last_active: days.map(|d| self.ago(d + 0.2)),
             detail: idle.map(|n| l(&format!("{n} 天没打开"), &format!("unused for {n} days"))),
             items,
-            ..Thing::new(format!("apps:{path}"), ThingKind::App, name, Some(path), gb(size) + data_bytes)
+            ..Thing::new(
+                format!("apps:{path}"),
+                ThingKind::App,
+                name,
+                Some(path),
+                gb(size) + data_bytes,
+            )
         });
     }
 
@@ -964,11 +1290,17 @@ impl Builder {
             data: &[
                 ("Application Support/Steam", 27.3),
                 ("Logs/Steam", 0.04),
-                ("Saved Application State/com.valvesoftware.steam.savedState", 0.0001),
+                (
+                    "Saved Application State/com.valvesoftware.steam.savedState",
+                    0.0001,
+                ),
             ],
             caches: &[
                 ("Logs/Steam", 0.04),
-                ("Saved Application State/com.valvesoftware.steam.savedState", 0.0001),
+                (
+                    "Saved Application State/com.valvesoftware.steam.savedState",
+                    0.0001,
+                ),
             ],
             app_store: false,
             warnings: Vec::new(),
@@ -985,7 +1317,10 @@ impl Builder {
             ],
             caches: &[("Caches/com.apple.FinalCut", 0.92)],
             app_store: true,
-            warnings: vec![l("移到废纸篓时，访达会要管理员密码", "Finder will ask for an administrator password to move it to the Trash")],
+            warnings: vec![l(
+                "移到废纸篓时，访达会要管理员密码",
+                "Finder will ask for an administrator password to move it to the Trash",
+            )],
         });
         self.app(MadeUpApp {
             name: "Slack",
@@ -1032,7 +1367,10 @@ impl Builder {
             file: "Blender.app",
             size: 1.9,
             days: Some(133.0),
-            data: &[("Application Support/Blender", 0.42), ("Caches/org.blenderfoundation.blender", 0.06)],
+            data: &[
+                ("Application Support/Blender", 0.42),
+                ("Caches/org.blenderfoundation.blender", 0.06),
+            ],
             caches: &[("Caches/org.blenderfoundation.blender", 0.06)],
             app_store: false,
             warnings: Vec::new(),
@@ -1057,8 +1395,14 @@ impl Builder {
             file: "Figma.app",
             size: 0.45,
             days: Some(6.0),
-            data: &[("Application Support/Figma", 1.1), ("Preferences/com.figma.Desktop.plist", 0.0001)],
-            caches: &[("Application Support/Figma/Cache", 0.52), ("Application Support/Figma/GPUCache", 0.03)],
+            data: &[
+                ("Application Support/Figma", 1.1),
+                ("Preferences/com.figma.Desktop.plist", 0.0001),
+            ],
+            caches: &[
+                ("Application Support/Figma/Cache", 0.52),
+                ("Application Support/Figma/GPUCache", 0.03),
+            ],
             app_store: false,
             warnings: Vec::new(),
         });
@@ -1076,7 +1420,14 @@ impl Builder {
 
     // MARK: large files and browsers
 
-    fn file(&self, rel: &str, size: f64, reason: String, days: f64, warnings: Vec<String>) -> ReclaimItem {
+    fn file(
+        &self,
+        rel: &str,
+        size: f64,
+        reason: String,
+        days: f64,
+        warnings: Vec<String>,
+    ) -> ReclaimItem {
         let path = format!("{}/{}", self.h, rel);
         let mut w = warnings;
         if days < 7.0 {
@@ -1094,7 +1445,13 @@ impl Builder {
                 Tier::Yours,
                 ReclaimAction::Trash { path },
                 Some(l("从废纸篓放回", "put back from the Trash")),
-                format!("{reason}{}", l(&format!(" · 修改于 {modified}"), &format!(" · modified {modified}"))),
+                format!(
+                    "{reason}{}",
+                    l(
+                        &format!(" · 修改于 {modified}"),
+                        &format!(" · modified {modified}")
+                    )
+                ),
                 false,
             )
         }
@@ -1109,7 +1466,13 @@ impl Builder {
                 n => l(&format!("{n} 个"), &format!("{n} items")),
             }),
             items,
-            ..Thing::new(format!("large:{id}"), ThingKind::LargeFile, title, None, bytes)
+            ..Thing::new(
+                format!("large:{id}"),
+                ThingKind::LargeFile,
+                title,
+                None,
+                bytes,
+            )
         });
     }
 
@@ -1119,8 +1482,18 @@ impl Builder {
     }
 
     fn large_files(&mut self) {
-        let from = |host: &str| l(&format!("下载自 {host}"), &format!("downloaded from {host}"));
-        let installed = |app: &str| l(&format!("已经装了 {app}"), &format!("{app} is already installed"));
+        let from = |host: &str| {
+            l(
+                &format!("下载自 {host}"),
+                &format!("downloaded from {host}"),
+            )
+        };
+        let installed = |app: &str| {
+            l(
+                &format!("已经装了 {app}"),
+                &format!("{app} is already installed"),
+            )
+        };
         self.group(
             "vm",
             l("虚拟机", "Virtual machines"),
@@ -1139,7 +1512,13 @@ impl Builder {
             "installer",
             l("安装包和磁盘映像", "Installers and disk images"),
             vec![
-                self.file("Downloads/Xcode_26.1.xip", 11.9, from("developer.apple.com"), 96.0, Vec::new()),
+                self.file(
+                    "Downloads/Xcode_26.1.xip",
+                    11.9,
+                    from("developer.apple.com"),
+                    96.0,
+                    Vec::new(),
+                ),
                 self.file(
                     "Downloads/ubuntu-24.04.3-live-server-arm64.iso",
                     2.9,
@@ -1157,7 +1536,11 @@ impl Builder {
                 self.file(
                     "Downloads/Blender-4.5.3-macos-arm64.dmg",
                     0.41,
-                    format!("{} · {}", installed("Blender"), from("download.blender.org")),
+                    format!(
+                        "{} · {}",
+                        installed("Blender"),
+                        from("download.blender.org")
+                    ),
                     133.0,
                     Vec::new(),
                 ),
@@ -1174,32 +1557,86 @@ impl Builder {
             "video",
             l("视频", "Videos"),
             vec![
-                self.file("Movies/Screen Recording 2026-03-14 at 10.02.11.mov", 7.4, self.opened(238.0), 240.0, Vec::new()),
-                self.file("Desktop/conference-talk-raw.mp4", 4.8, self.opened(51.0), 52.0, Vec::new()),
-                self.file("Downloads/drone-footage-4k.mp4", 3.2, from("drive.google.com"), 174.0, Vec::new()),
-                self.file("Movies/Captures/gameplay-2026-07-02.mkv", 2.1, String::new(), 130.0, Vec::new()),
+                self.file(
+                    "Movies/Screen Recording 2026-03-14 at 10.02.11.mov",
+                    7.4,
+                    self.opened(238.0),
+                    240.0,
+                    Vec::new(),
+                ),
+                self.file(
+                    "Desktop/conference-talk-raw.mp4",
+                    4.8,
+                    self.opened(51.0),
+                    52.0,
+                    Vec::new(),
+                ),
+                self.file(
+                    "Downloads/drone-footage-4k.mp4",
+                    3.2,
+                    from("drive.google.com"),
+                    174.0,
+                    Vec::new(),
+                ),
+                self.file(
+                    "Movies/Captures/gameplay-2026-07-02.mkv",
+                    2.1,
+                    String::new(),
+                    130.0,
+                    Vec::new(),
+                ),
             ],
         );
         self.group(
             "archive",
             l("压缩包", "Archives"),
             vec![
-                self.file("Documents/Photos Backup 2022.zip", 9.1, self.opened(402.0), 410.0, Vec::new()),
-                self.file("Downloads/dataset-v2.tar.gz", 5.6, from("huggingface.co"), 88.0, Vec::new()),
+                self.file(
+                    "Documents/Photos Backup 2022.zip",
+                    9.1,
+                    self.opened(402.0),
+                    410.0,
+                    Vec::new(),
+                ),
+                self.file(
+                    "Downloads/dataset-v2.tar.gz",
+                    5.6,
+                    from("huggingface.co"),
+                    88.0,
+                    Vec::new(),
+                ),
             ],
         );
         self.group(
             "model",
             l("模型权重", "Model weights"),
             vec![
-                self.file("models/sdxl-base-1.0", 6.9, String::new(), 160.0, Vec::new()),
-                self.file("Downloads/whisper-large-v3.gguf", 3.1, from("huggingface.co"), 120.0, Vec::new()),
+                self.file(
+                    "models/sdxl-base-1.0",
+                    6.9,
+                    String::new(),
+                    160.0,
+                    Vec::new(),
+                ),
+                self.file(
+                    "Downloads/whisper-large-v3.gguf",
+                    3.1,
+                    from("huggingface.co"),
+                    120.0,
+                    Vec::new(),
+                ),
             ],
         );
         self.group(
             "other",
             l("其他大文件", "Other large files"),
-            vec![self.file("workspace/analytics/events-2025.parquet", 2.4, String::new(), 75.0, Vec::new())],
+            vec![self.file(
+                "workspace/analytics/events-2025.parquet",
+                2.4,
+                String::new(),
+                75.0,
+                Vec::new(),
+            )],
         );
         // Reasons start with " · " when nothing else is known.
         for t in &mut self.things {
@@ -1230,9 +1667,15 @@ impl Builder {
         } = p;
         let path = format!("{sup}{dir}");
         let sync = if firefox {
-            l("只清这台 Mac 上的；开了同步的话，其他设备上的不受影响", "only on this Mac; with sync on, your other devices keep theirs")
+            l(
+                "只清这台 Mac 上的；开了同步的话，其他设备上的不受影响",
+                "only on this Mac; with sync on, your other devices keep theirs",
+            )
         } else {
-            l("只清这台 Mac 上的；开了同步的话，账号里的记录要在网上另外删", "only on this Mac; with sync on, delete your account's copy online too")
+            l(
+                "只清这台 Mac 上的；开了同步的话，账号里的记录要在网上另外删",
+                "only on this Mac; with sync on, delete your account's copy online too",
+            )
         };
         let erase = |kind: &str, label: String, n: i64, reason: String, warnings: Vec<String>| {
             ReclaimItem {
@@ -1246,7 +1689,10 @@ impl Builder {
                     0,
                     None,
                     Tier::Erase,
-                    ReclaimAction::Erase { db: format!("{path}/History"), sql: Vec::new() },
+                    ReclaimAction::Erase {
+                        db: format!("{path}/History"),
+                        sql: Vec::new(),
+                    },
                     None,
                     reason,
                     false,
@@ -1297,7 +1743,10 @@ impl Builder {
                     &format!("网站存在浏览器里的 {n} 个 Cookie，用来记住登录和跟踪访问"),
                     &format!("{n} cookies websites keep to remember logins and follow visits"),
                 ),
-                vec![l("清掉后所有网站都要重新登录", "signs you out of every website")],
+                vec![l(
+                    "清掉后所有网站都要重新登录",
+                    "signs you out of every website",
+                )],
             ));
         }
         if forms > 0 {
@@ -1308,7 +1757,9 @@ impl Builder {
                 forms,
                 l(
                     &format!("在网页表单里输过的 {n} 条内容；保存的密码、地址和银行卡不动"),
-                    &format!("{n} things typed into web forms; saved passwords, addresses and cards stay"),
+                    &format!(
+                        "{n} things typed into web forms; saved passwords, addresses and cards stay"
+                    ),
                 ),
                 Vec::new(),
             ));
@@ -1344,18 +1795,34 @@ impl Builder {
                     gb(cache),
                     None,
                     Tier::Regenerable,
-                    ReclaimAction::DeleteAll { paths: vec![format!("{path}/Cache")] },
+                    ReclaimAction::DeleteAll {
+                        paths: vec![format!("{path}/Cache")],
+                    },
                     Some(l("浏览网页时会重新下载", "downloaded again as you browse")),
-                    l("网页的图片、脚本和离线缓存；登录状态和设置都不受影响", "images, scripts and offline caches of web pages; logins and settings stay"),
+                    l(
+                        "网页的图片、脚本和离线缓存；登录状态和设置都不受影响",
+                        "images, scripts and offline caches of web pages; logins and settings stay",
+                    ),
                     false,
                 )
             });
         }
         self.things.push(Thing {
             last_active: Some(self.ago(days)),
-            detail: gone.then(|| l("应用已经删掉，这些是它留下的", "the app is gone; this is what it left")),
+            detail: gone.then(|| {
+                l(
+                    "应用已经删掉，这些是它留下的",
+                    "the app is gone; this is what it left",
+                )
+            }),
             items,
-            ..Thing::new(format!("browser:{path}"), ThingKind::Browser, title, Some(path), gb(cache) + gb(0.3))
+            ..Thing::new(
+                format!("browser:{path}"),
+                ThingKind::Browser,
+                title,
+                Some(path),
+                gb(cache) + gb(0.3),
+            )
         });
     }
 
@@ -1470,11 +1937,41 @@ impl Builder {
 
     fn app_data(&mut self) {
         let apps = [
-            ("/Library/Containers/com.tencent.xinWeChat", l("微信", "WeChat"), 48.2, "在微信里打开 设置 → 通用 → 存储空间 清理聊天文件", "In WeChat: Settings → General → Storage"),
-            ("/Library/Application Support/MobileSync/Backup", l("iPhone 备份", "iPhone backups"), 31.7, "在 访达 → 你的 iPhone → 管理备份 里删除旧备份", "Finder → your iPhone → Manage Backups"),
-            ("/Library/Application Support/Claude/vm_bundles", l("Claude 虚拟机镜像", "Claude VM bundles"), 9.8, "Claude 桌面版运行代码用的虚拟机，删了会重新下载", "VM images used by the Claude app; re-downloaded if removed"),
-            ("/Library/Application Support/Google/Chrome", String::from("Chrome"), 6.4, "在 Chrome 设置 → 隐私 → 清除浏览数据 里清缓存；不要直接删这个文件夹", "Use Chrome's Clear browsing data; don't delete the folder"),
-            ("/Library/Application Support/LarkShell", l("飞书", "Lark"), 4.3, "在飞书 设置 → 通用 → 清理缓存", "In Lark: Settings → General → Clear cache"),
+            (
+                "/Library/Containers/com.tencent.xinWeChat",
+                l("微信", "WeChat"),
+                48.2,
+                "在微信里打开 设置 → 通用 → 存储空间 清理聊天文件",
+                "In WeChat: Settings → General → Storage",
+            ),
+            (
+                "/Library/Application Support/MobileSync/Backup",
+                l("iPhone 备份", "iPhone backups"),
+                31.7,
+                "在 访达 → 你的 iPhone → 管理备份 里删除旧备份",
+                "Finder → your iPhone → Manage Backups",
+            ),
+            (
+                "/Library/Application Support/Claude/vm_bundles",
+                l("Claude 虚拟机镜像", "Claude VM bundles"),
+                9.8,
+                "Claude 桌面版运行代码用的虚拟机，删了会重新下载",
+                "VM images used by the Claude app; re-downloaded if removed",
+            ),
+            (
+                "/Library/Application Support/Google/Chrome",
+                String::from("Chrome"),
+                6.4,
+                "在 Chrome 设置 → 隐私 → 清除浏览数据 里清缓存；不要直接删这个文件夹",
+                "Use Chrome's Clear browsing data; don't delete the folder",
+            ),
+            (
+                "/Library/Application Support/LarkShell",
+                l("飞书", "Lark"),
+                4.3,
+                "在飞书 设置 → 通用 → 清理缓存",
+                "In Lark: Settings → General → Clear cache",
+            ),
         ];
         for (rel, title, size, zh, en) in apps {
             let path = format!("{}{rel}", self.h);
@@ -1492,7 +1989,13 @@ impl Builder {
                     l(zh, en),
                     false,
                 )],
-                ..Thing::new(format!("app:{path}"), ThingKind::AppData, title, Some(path), gb(size))
+                ..Thing::new(
+                    format!("app:{path}"),
+                    ThingKind::AppData,
+                    title,
+                    Some(path),
+                    gb(size),
+                )
             });
         }
     }
@@ -1516,7 +2019,13 @@ impl Builder {
                 l("这些是你之前删掉的文件", "files you deleted earlier"),
                 false,
             )],
-            ..Thing::new("system:trash", ThingKind::System, l("废纸篓", "Trash"), Some(trash), gb(3.2))
+            ..Thing::new(
+                "system:trash",
+                ThingKind::System,
+                l("废纸篓", "Trash"),
+                Some(trash),
+                gb(3.2),
+            )
         });
         self.things.push(Thing {
             detail: Some(l(
@@ -1548,7 +2057,13 @@ impl Builder {
                 "同一块盘上的 macOS 系统卷、交换文件、Preboot、Recovery 等，由系统管理",
                 "the sealed macOS volume, swap, Preboot, Recovery…, managed by macOS",
             )),
-            ..Thing::new("system:volumes", ThingKind::System, l("系统卷和虚拟内存", "System, VM and other volumes"), None, other_volumes)
+            ..Thing::new(
+                "system:volumes",
+                ThingKind::System,
+                l("系统卷和虚拟内存", "System, VM and other volumes"),
+                None,
+                other_volumes,
+            )
         });
     }
 
@@ -1558,7 +2073,10 @@ impl Builder {
     fn tree(&self) -> Option<Arc<ScanTree>> {
         let h = &self.h;
         let mut folders: HashMap<String, u64> = [
-            (format!("{h}/Pictures/Photos Library.photoslibrary"), gb(118.0)),
+            (
+                format!("{h}/Pictures/Photos Library.photoslibrary"),
+                gb(118.0),
+            ),
             (format!("{h}/Downloads"), gb(57.0)),
             (format!("{h}/Documents"), gb(41.0)),
             (format!("{h}/Movies"), gb(24.0)),
@@ -1570,12 +2088,17 @@ impl Builder {
             (format!("{h}/workspace"), gb(6.0)),
         ]
         .into();
-        let mut folded: BTreeSet<String> = BTreeSet::from([format!("{h}/Pictures/Photos Library.photoslibrary")]);
+        let mut folded: BTreeSet<String> =
+            BTreeSet::from([format!("{h}/Pictures/Photos Library.photoslibrary")]);
         for (p, b) in &self.app_folders {
             *folders.entry(p.clone()).or_insert(0) += *b;
         }
         // Large files have no folder of their own: each file is in the index by itself.
-        for t in self.things.iter().filter(|t| t.kind == ThingKind::LargeFile) {
+        for t in self
+            .things
+            .iter()
+            .filter(|t| t.kind == ThingKind::LargeFile)
+        {
             for i in &t.items {
                 if let Some(p) = &i.path {
                     *folders.entry(p.clone()).or_insert(0) += i.bytes;
@@ -1583,7 +2106,11 @@ impl Builder {
             }
         }
         // Browser profiles sit inside app data, which is already counted.
-        for t in self.things.iter().filter(|t| t.kind != ThingKind::App && t.kind != ThingKind::Browser) {
+        for t in self
+            .things
+            .iter()
+            .filter(|t| t.kind != ThingKind::App && t.kind != ThingKind::Browser)
+        {
             let Some(tp) = &t.path else { continue };
             let prefix = format!("{tp}/");
             let mut inside_bytes: u64 = 0;
@@ -1594,7 +2121,9 @@ impl Builder {
                 *folders.entry(p.to_string()).or_insert(0) += i.bytes;
                 inside_bytes += i.bytes;
                 let name = paths::last_component(p);
-                if [".venv", "node_modules", ".next", ".build"].contains(&name) || i.id.starts_with("dd:") {
+                if [".venv", "node_modules", ".next", ".build"].contains(&name)
+                    || i.id.starts_with("dd:")
+                {
                     folded.insert(p.to_string());
                 }
             }
@@ -1607,9 +2136,19 @@ impl Builder {
     /// Two weeks of growth thing by thing, ending at today's numbers. The chart's bars are
     /// their sums, so a day's bars and its breakdown agree.
     fn history(&self, free: u64) -> (Vec<DayPoint>, Vec<ThingPoint>) {
-        let kinds = [ThingKind::Project, ThingKind::Media, ThingKind::DevCache, ThingKind::Model, ThingKind::AppData];
+        let kinds = [
+            ThingKind::Project,
+            ThingKind::Media,
+            ThingKind::DevCache,
+            ThingKind::Model,
+            ThingKind::AppData,
+        ];
         // A cache cleaned up today: only the older days have it.
-        let mut shown: Vec<&Thing> = self.things.iter().filter(|t| kinds.contains(&t.kind)).collect();
+        let mut shown: Vec<&Thing> = self
+            .things
+            .iter()
+            .filter(|t| kinds.contains(&t.kind))
+            .collect();
         let yarn = Thing::new(
             "cache:yarn",
             ThingKind::DevCache,
@@ -1625,7 +2164,9 @@ impl Builder {
             let back = days - 1 - d;
             let day = Store::today(self.ago(back as f64));
             for (i, t) in shown.iter().enumerate() {
-                let Some(s) = self.share(t, i, back) else { continue };
+                let Some(s) = self.share(t, i, back) else {
+                    continue;
+                };
                 rows.push(ThingPoint {
                     day: day.clone(),
                     thing_id: t.id.clone(),
@@ -1635,14 +2176,26 @@ impl Builder {
                 });
             }
             for kind in kinds {
-                let total: u64 = rows.iter().filter(|r| r.day == day && r.kind == kind.as_str()).map(|r| r.bytes).sum();
+                let total: u64 = rows
+                    .iter()
+                    .filter(|r| r.day == day && r.kind == kind.as_str())
+                    .map(|r| r.bytes)
+                    .sum();
                 if total > 0 {
-                    out.push(DayPoint { day: day.clone(), kind: kind.as_str().to_string(), bytes: total });
+                    out.push(DayPoint {
+                        day: day.clone(),
+                        kind: kind.as_str().to_string(),
+                        bytes: total,
+                    });
                 }
             }
             let f = d as f64 / (days - 1) as f64;
             let free_gb = free as f64 / 1e9 + 78.0 * (1.0 - f) + 4.0 * (d as f64).sin();
-            out.push(DayPoint { day, kind: "free".into(), bytes: (free_gb * 1e9) as u64 });
+            out.push(DayPoint {
+                day,
+                kind: "free".into(),
+                bytes: (free_gb * 1e9) as u64,
+            });
         }
         (out, rows)
     }
@@ -1651,14 +2204,26 @@ impl Builder {
     fn share(&self, t: &Thing, i: usize, back: i64) -> Option<f64> {
         let w = format!("project:{}/workspace/", self.h);
         match t.id.as_str() {
-            "model:ollama" => Some(if back == 0 { 1.0 } else if back < 9 { 0.875 } else { 0.76 }), // models pulled today and 9 days ago
+            "model:ollama" => Some(if back == 0 {
+                1.0
+            } else if back < 9 {
+                0.875
+            } else {
+                0.76
+            }), // models pulled today and 9 days ago
             "model:hf" => Some(if back < 6 { 1.0 } else { 0.7 }),
             "cache:yarn" => (back != 0).then_some(1.0),
-            id if id == format!("{w}agent-playground") => (back < 3).then(|| [1.0, 0.55, 0.3][back as usize]), // started 3 days ago
+            id if id == format!("{w}agent-playground") => {
+                (back < 3).then(|| [1.0, 0.55, 0.3][back as usize])
+            } // started 3 days ago
             id if id == format!("{w}storyboard-ai") => Some(if back < 2 { 1.0 } else { 0.62 }),
             id if id == format!("{w}comfy-workflows") => Some(if back < 9 { 1.0 } else { 0.8 }),
-            id if id == format!("media:{}/Movies/promo-video", self.h) => (back <= 8).then_some(1.0),
-            id if id == format!("media:{}/workspace/explainer-ep3", self.h) => (back <= 1).then_some(1.0), // rendered yesterday
+            id if id == format!("media:{}/Movies/promo-video", self.h) => {
+                (back <= 8).then_some(1.0)
+            }
+            id if id == format!("media:{}/workspace/explainer-ep3", self.h) => {
+                (back <= 1).then_some(1.0)
+            } // rendered yesterday
             _ => {
                 // Projects nobody works on keep their size; caches, models and app data creep up.
                 if t.kind == ThingKind::Project {

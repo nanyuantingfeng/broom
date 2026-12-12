@@ -64,10 +64,10 @@ pub fn standardize(path: &str) -> String {
     if absolute {
         out.insert(0, '/');
     }
-    if let Some(rest) = out.strip_prefix("/private/") {
-        if Path::new(&format!("/{rest}")).exists() {
-            out = format!("/{rest}");
-        }
+    if let Some(rest) = out.strip_prefix("/private/")
+        && Path::new(&format!("/{rest}")).exists()
+    {
+        out = format!("/{rest}");
     }
     if out.is_empty() && !absolute {
         out.push('.');

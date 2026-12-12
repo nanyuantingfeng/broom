@@ -92,7 +92,10 @@ fn main_window_options() -> WindowOptions {
     let mut options = gpui_kit::component::TitleBar::window_options();
     options.window_background = WindowBackgroundAppearance::Blurred;
     options.window_bounds = Some(WindowBounds::Windowed(Bounds {
-        origin: Point { x: px(120.), y: px(90.) },
+        origin: Point {
+            x: px(120.),
+            y: px(90.),
+        },
         size: size(px(1220.), px(790.)),
     }));
     options.window_min_size = Some(size(px(960.), px(640.)));
@@ -186,41 +189,44 @@ fn main() {
         open_or_focus_main_window(cx);
     });
     app.run(move |cx: &mut App| {
-            gpui_kit::init(cx);
-            cx.bind_keys([
-                KeyBinding::new("cmd-r", Rescan, None),
-                KeyBinding::new("cmd-,", OpenSettings, None),
-                KeyBinding::new("escape", DismissOverlay, None),
-            ]);
-            preferences::Appearance::apply(preferences::Appearance::saved(), cx);
-            preferences::Language::apply(preferences::Language::saved(), cx);
-            let model = cx.new(AppModel::new);
-            let updater = cx.new(|_| updater::Updater::new(!staged));
-            let helper = cx.new(|_| helper::Helper::new(!staged));
-            model.update(cx, |m, _| {
-                m.updater = Some(updater.clone());
-                m.helper = Some(helper.clone());
-            });
-            cx.set_global(AppHandles {
-                model: model.clone(),
-                updater: updater.clone(),
-            });
-            updater.update(cx, |u, cx| u.start(&model, cx));
-            menubar::install(model.clone(), updater.clone(), cx);
-            cx.set_menus(app_menus());
-            spawn_main_window(model.clone(), updater.clone(), hidden, cx);
-            model.update(cx, |m, cx| {
-                if args.iter().any(|a| a == "--demo") {
-                    m.start_demo(cx);
-                } else {
-                    m.start(cx);
-                }
-            });
-            snapshotter::run_if_requested(&model, cx);
+        gpui_kit::init(cx);
+        cx.bind_keys([
+            KeyBinding::new("cmd-r", Rescan, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("escape", DismissOverlay, None),
+        ]);
+        preferences::Appearance::apply(preferences::Appearance::saved(), cx);
+        preferences::Language::apply(preferences::Language::saved(), cx);
+        let model = cx.new(AppModel::new);
+        let updater = cx.new(|_| updater::Updater::new(!staged));
+        let helper = cx.new(|_| helper::Helper::new(!staged));
+        model.update(cx, |m, _| {
+            m.updater = Some(updater.clone());
+            m.helper = Some(helper.clone());
         });
+        cx.set_global(AppHandles {
+            model: model.clone(),
+            updater: updater.clone(),
+        });
+        updater.update(cx, |u, cx| u.start(&model, cx));
+        menubar::install(model.clone(), updater.clone(), cx);
+        cx.set_menus(app_menus());
+        spawn_main_window(model.clone(), updater.clone(), hidden, cx);
+        model.update(cx, |m, cx| {
+            if args.iter().any(|a| a == "--demo") {
+                m.start_demo(cx);
+            } else {
+                m.start(cx);
+            }
+        });
+        snapshotter::run_if_requested(&model, cx);
+    });
 }
 
-actions!(broom, [Rescan, CheckForUpdates, OpenSettings, DismissOverlay, Quit]);
+actions!(
+    broom,
+    [Rescan, CheckForUpdates, OpenSettings, DismissOverlay, Quit]
+);
 
 pub fn app_menus() -> Vec<Menu> {
     vec![file_menu(), help_menu()]
@@ -248,6 +254,9 @@ fn help_menu() -> Menu {
     Menu {
         name: l("帮助", "Help").into(),
         disabled: false,
-        items: vec![MenuItem::action(l("Broom 指南", "Broom Guide"), OpenSettings)],
+        items: vec![MenuItem::action(
+            l("Broom 指南", "Broom Guide"),
+            OpenSettings,
+        )],
     }
 }

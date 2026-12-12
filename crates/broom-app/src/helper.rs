@@ -9,7 +9,6 @@ use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use disk_core::privileged::{self, helper_client};
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Off,
@@ -42,7 +41,12 @@ pub fn is_on() -> bool {
 
 impl Helper {
     pub fn new(enabled: bool) -> Helper {
-        let mut h = Helper { available: enabled && disk_core::update::is_release_build(), state: State::Off, problem: None, checking: false };
+        let mut h = Helper {
+            available: enabled && disk_core::update::is_release_build(),
+            state: State::Off,
+            problem: None,
+            checking: false,
+        };
         h.refresh();
         h
     }

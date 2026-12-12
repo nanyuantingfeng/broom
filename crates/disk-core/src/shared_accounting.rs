@@ -44,8 +44,10 @@ struct Group {
 
 impl SharedAccounting {
     pub fn new(roots: &[String]) -> Option<SharedAccounting> {
-        let mut o = ScanOptions::default();
-        o.collect_shared = true;
+        let o = ScanOptions {
+            collect_shared: true,
+            ..ScanOptions::default()
+        };
         let tree = ScanTree::scan(roots, None, &o, None, None)?;
         let root_nodes = tree.children(ScanTree::ROOT);
         let mut root_index: HashMap<NodeID, i32> = HashMap::new();
@@ -89,13 +91,13 @@ impl SharedAccounting {
             let is_hard_link = recs[i].0 & HL_TAG != 0;
             let mut per_root: HashMap<i32, i32> = HashMap::new();
             let mut last_ino = 0;
-            for k in i..j {
+            for (offset, rec) in recs[i..j].iter().enumerate() {
                 // Clones count distinct inodes; plain hard links count names.
-                if !is_hard_link && k > i && recs[k].1 == last_ino {
+                if !is_hard_link && offset > 0 && rec.1 == last_ino {
                     continue;
                 }
-                last_ino = recs[k].1;
-                *per_root.entry(recs[k].4).or_insert(0) += 1;
+                last_ino = rec.1;
+                *per_root.entry(rec.4).or_insert(0) += 1;
             }
             let start = members.len();
             let count = per_root.len();
@@ -145,4 +147,3 @@ impl SharedAccounting {
         f
     }
 }
-

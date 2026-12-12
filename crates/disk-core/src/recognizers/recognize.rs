@@ -188,7 +188,8 @@ fn refine_shared(things: &mut [Thing], off_limits: &[String]) {
             if privacy::is_inside(path, off_limits) {
                 continue;
             }
-            let Some(acct) = crate::shared_accounting::SharedAccounting::new(&[path.clone()])
+            let Some(acct) =
+                crate::shared_accounting::SharedAccounting::new(std::slice::from_ref(path))
             else {
                 continue;
             };

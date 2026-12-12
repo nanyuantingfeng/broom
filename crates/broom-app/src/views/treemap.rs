@@ -367,12 +367,8 @@ fn squarify(values: &[f64], r: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
     }
     let scale = w * h / total;
     let areas: Vec<f64> = values.iter().map(|v| v * scale).collect();
-    let (mut x, mut y, mut rw, mut rh) = (
-        r.origin.x.as_f32() as f64,
-        r.origin.y.as_f32() as f64,
-        w,
-        h,
-    );
+    let (mut x, mut y, mut rw, mut rh) =
+        (r.origin.x.as_f32() as f64, r.origin.y.as_f32() as f64, w, h);
     let mut i = 0;
     let ratio = |row: &[f64], sum: f64, short: f64| -> f64 {
         let Some(mx) = row.iter().copied().reduce(f64::max) else {
@@ -558,16 +554,13 @@ impl Render for TreemapView {
                     px(32.),
                     cx.theme().muted_foreground.opacity(0.6),
                 ))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(if disk.is_some() {
-                            l("还没扫描这块盘", "This disk hasn't been scanned")
-                        } else {
-                            l("索引需要更新", "The index needs a refresh")
-                        }),
-                )
+                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(
+                    if disk.is_some() {
+                        l("还没扫描这块盘", "This disk hasn't been scanned")
+                    } else {
+                        l("索引需要更新", "The index needs a refresh")
+                    },
+                ))
                 .child(
                     div()
                         .text_sm()
@@ -641,11 +634,35 @@ impl Render for TreemapView {
 
                 let (top_alpha, bot_alpha, border_alpha) = match (r.depth, is_hover) {
                     // Depth-0 container frame: soft neutral-tinted wrapper so vibrant inner blocks shine.
-                    (0, false) => if dark { (0.16, 0.11, 0.30) } else { (0.11, 0.07, 0.24) },
-                    (0, true) => if dark { (0.26, 0.18, 0.50) } else { (0.19, 0.13, 0.42) },
+                    (0, false) => {
+                        if dark {
+                            (0.16, 0.11, 0.30)
+                        } else {
+                            (0.11, 0.07, 0.24)
+                        }
+                    }
+                    (0, true) => {
+                        if dark {
+                            (0.26, 0.18, 0.50)
+                        } else {
+                            (0.19, 0.13, 0.42)
+                        }
+                    }
                     // Depth-1 tile: crisp luminous tonal gradient.
-                    (_, false) => if dark { (0.76, 0.60, 0.42) } else { (0.80, 0.66, 0.35) },
-                    (_, true) => if dark { (0.92, 0.78, 0.78) } else { (0.94, 0.82, 0.70) },
+                    (_, false) => {
+                        if dark {
+                            (0.76, 0.60, 0.42)
+                        } else {
+                            (0.80, 0.66, 0.35)
+                        }
+                    }
+                    (_, true) => {
+                        if dark {
+                            (0.92, 0.78, 0.78)
+                        } else {
+                            (0.94, 0.82, 0.70)
+                        }
+                    }
                 };
 
                 let bg_fill = linear_gradient(
@@ -670,9 +687,8 @@ impl Render for TreemapView {
                 let tree_click = tree.clone();
                 let show_two_line =
                     r.depth > 0 && r.rect.size.width > px(110.) && r.rect.size.height > px(44.);
-                let show_inline = !show_two_line
-                    && r.rect.size.width > px(54.)
-                    && r.rect.size.height > px(20.);
+                let show_inline =
+                    !show_two_line && r.rect.size.width > px(54.) && r.rect.size.height > px(20.);
 
                 div()
                     .id(ElementId::Name(format!("tm-r-{}", r.id).into()))
@@ -694,11 +710,7 @@ impl Render for TreemapView {
                     .on_hover(cx.listener(move |this, active, _, cx| {
                         if *active {
                             this.hovered = Some(rect_hover.clone());
-                        } else if this
-                            .hovered
-                            .as_ref()
-                            .is_some_and(|h| h.id == rect_hover.id)
-                        {
+                        } else if this.hovered.as_ref().is_some_and(|h| h.id == rect_hover.id) {
                             this.hovered = None;
                         }
                         cx.notify();
@@ -713,11 +725,7 @@ impl Render for TreemapView {
                                 .map(|n| tree_click.raw_path(n))
                                 .collect();
                             this.relayout(cx);
-                        } else if this
-                            .picked
-                            .as_ref()
-                            .is_some_and(|p| p.id == rect_click.id)
-                        {
+                        } else if this.picked.as_ref().is_some_and(|p| p.id == rect_click.id) {
                             this.picked = None;
                         } else {
                             this.picked = Some(rect_click.clone());

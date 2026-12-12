@@ -48,7 +48,10 @@ impl ExternalDisk {
     }
 
     pub fn things_slice(&self) -> &[Thing] {
-        self.report.as_ref().map(|r| r.things.as_slice()).unwrap_or(&[])
+        self.report
+            .as_ref()
+            .map(|r| r.things.as_slice())
+            .unwrap_or(&[])
     }
 
     pub fn things(&self) -> Vec<Thing> {
@@ -64,7 +67,11 @@ impl ExternalDisk {
     }
 
     pub fn occupied(&self, kind: ThingKind) -> u64 {
-        self.things().iter().filter(|t| t.kind == kind).map(|t| t.bytes).sum()
+        self.things()
+            .iter()
+            .filter(|t| t.kind == kind)
+            .map(|t| t.bytes)
+            .sum()
     }
 
     pub fn index_path(&self) -> PathBuf {
@@ -77,7 +84,9 @@ impl ExternalDisk {
 
     /// Removes cleaned items from the findings.
     pub fn drop_items(&mut self, ids: &HashSet<String>, save: bool) {
-        let Some(mut r) = self.report.take() else { return };
+        let Some(mut r) = self.report.take() else {
+            return;
+        };
         for t in r.things.iter_mut() {
             t.items.retain(|i| !ids.contains(&i.id));
         }

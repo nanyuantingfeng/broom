@@ -195,10 +195,10 @@ impl LargeFileRecognizer {
                     return false;
                 }
                 if n.flags() & F_PACKAGE != 0 {
-                    if let Some(g) = group(&name, true) {
-                        if size >= min_bytes {
-                            hits.push((j, g));
-                        }
+                    if let Some(g) = group(&name, true)
+                        && size >= min_bytes
+                    {
+                        hits.push((j, g));
                     }
                     return false;
                 }
@@ -313,13 +313,13 @@ impl LargeFileRecognizer {
         let path = tree.path(j);
         let name = tree.name(j).to_string();
         let mut parts: Vec<String> = Vec::new();
-        if g == Group::Installer {
-            if let Some(app) = installed_app(&name, installed) {
-                parts.push(l(
-                    &format!("已经装了 {app}"),
-                    &format!("{app} is already installed"),
-                ));
-            }
+        if g == Group::Installer
+            && let Some(app) = installed_app(&name, installed)
+        {
+            parts.push(l(
+                &format!("已经装了 {app}"),
+                &format!("{app} is already installed"),
+            ));
         }
         if g == Group::App {
             parts.push(l(
@@ -524,10 +524,10 @@ fn installed_app(file: &str, installed: &HashMap<String, String>) -> Option<Stri
             break;
         }
         key += &squash(w);
-        if key.chars().count() >= 3 {
-            if let Some(app) = installed.get(&key) {
-                return Some(app.clone());
-            }
+        if key.chars().count() >= 3
+            && let Some(app) = installed.get(&key)
+        {
+            return Some(app.clone());
         }
     }
     None

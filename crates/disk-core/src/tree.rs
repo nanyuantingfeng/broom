@@ -120,10 +120,10 @@ impl ScanTree {
             return Some(node);
         }
         let data = firmlinks::data_path(&std);
-        if data != std {
-            if let Some((node, true)) = self.nearest(&data) {
-                return Some(node);
-            }
+        if data != std
+            && let Some((node, true)) = self.nearest(&data)
+        {
+            return Some(node);
         }
         None
     }
@@ -256,7 +256,7 @@ impl ScanTree {
             }
         }
         let tree = ScanTree {
-            raw: Tree::create(&[root.clone()]),
+            raw: Tree::create(std::slice::from_ref(&root)),
         };
         let mtime = modified as i64;
         let mut ino: u64 = 1;

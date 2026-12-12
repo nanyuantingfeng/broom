@@ -46,7 +46,7 @@ pub fn reveal_in_finder(path: &str) {
 /// Follows disks being plugged in and out: mounted volumes are listed every couple of seconds
 /// (volume attributes only, never folder contents). Ejections are caught just before they finish.
 pub fn watch_external_disks(cx: &mut Context<AppModel>) -> Task<()> {
-    let task = cx.spawn(async move |this, cx| {
+    cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let alive = this.update(cx, |m, cx| m.refresh_externals(cx)).is_ok();
@@ -54,8 +54,7 @@ pub fn watch_external_disks(cx: &mut Context<AppModel>) -> Task<()> {
                 return;
             }
         }
-    });
-    task
+    })
 }
 
 /// Whether an ordinary window is open (visible or minimized), as the Dock-icon rule needs.

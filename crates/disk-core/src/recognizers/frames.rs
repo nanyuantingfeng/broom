@@ -182,10 +182,10 @@ impl FrameSequenceRecognizer {
         // No project found: use two levels up (e.g. ch28/ for ch28/build/frames).
         let mut up = i;
         for _ in 0..2 {
-            if let Some(p) = tree.parent(up) {
-                if p != ScanTree::ROOT {
-                    up = p;
-                }
+            if let Some(p) = tree.parent(up)
+                && p != ScanTree::ROOT
+            {
+                up = p;
             }
         }
         (up, tree.path(up))
@@ -353,10 +353,10 @@ impl FrameSequenceRecognizer {
                 .and_then(|md| md.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(f64::NEG_INFINITY, |d| d.as_secs_f64());
-            if let Some(newest) = seq.newest {
-                if m < newest - 300.0 {
-                    continue;
-                }
+            if let Some(newest) = seq.newest
+                && m < newest - 300.0
+            {
+                continue;
             }
             let expected = match cache.get(v) {
                 Some(c) => *c,
@@ -373,10 +373,10 @@ impl FrameSequenceRecognizer {
             if err > 3.0_f64.max(0.005 * expected) {
                 continue;
             }
-            if let Some((_, berr, bdate)) = &best {
-                if err > *berr || (err == *berr && m <= *bdate) {
-                    continue;
-                }
+            if let Some((_, berr, bdate)) = &best
+                && (err > *berr || (err == *berr && m <= *bdate))
+            {
+                continue;
             }
             best = Some((v.clone(), err, m));
         }
@@ -654,10 +654,10 @@ mod mkv {
             };
             let e = start + s;
             if (inner && id == 0xA1) || (!inner && id == 0xA3) {
-                if let Some((track, _)) = vint(f, true) {
-                    if video.contains(&track) {
-                        *counts.entry(track).or_insert(0) += 1;
-                    }
+                if let Some((track, _)) = vint(f, true)
+                    && video.contains(&track)
+                {
+                    *counts.entry(track).or_insert(0) += 1;
                 }
             } else if !inner && id == 0xA0 {
                 count_blocks(f, e, video, true, counts);

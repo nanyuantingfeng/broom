@@ -15,11 +15,11 @@ use gpui_kit::*;
 use disk_core::fmt::{ago, bytes as fmt_bytes, count as fmt_count, l, now, tilde};
 use disk_core::model::{ReclaimItem, Thing, ThingKind, Tier};
 
-use crate::app_model::{kind_color, AppModel, Phase};
+use crate::app_model::{AppModel, Phase, kind_color};
 use crate::external_disk::ExternalDisk;
 use crate::views::components::{
-    amount, big_number_bytes, capacity_bar, glass_border_color, glass_toolbar_bg, icon_px, legend,
-    selected_items_list, tier_badge, Segment,
+    Segment, amount, big_number_bytes, capacity_bar, glass_border_color, glass_toolbar_bg, icon_px,
+    legend, selected_items_list, tier_badge,
 };
 use crate::views::treemap::TreemapView;
 
@@ -93,8 +93,12 @@ impl ExternalDiskView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded = self.expanded.contains(&t.id);
-        let selectable: Vec<&ReclaimItem> = t.items.iter().filter(|i| i.tier < Tier::Guide).collect();
-        let selected_count = selectable.iter().filter(|i| selection.contains(&i.id)).count();
+        let selectable: Vec<&ReclaimItem> =
+            t.items.iter().filter(|i| i.tier < Tier::Guide).collect();
+        let selected_count = selectable
+            .iter()
+            .filter(|i| selection.contains(&i.id))
+            .count();
         let all_selected = !selectable.is_empty() && selected_count == selectable.len();
         let some_selected = selected_count > 0 && selected_count < selectable.len();
         let color = kind_color(t.kind);
@@ -418,7 +422,16 @@ impl ExternalDiskView {
 
 impl Render for ExternalDiskView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (reclaimable, total, free, disk_busy, disk_phase, scanned_files, created_at, all_things) = {
+        let (
+            reclaimable,
+            total,
+            free,
+            disk_busy,
+            disk_phase,
+            scanned_files,
+            created_at,
+            all_things,
+        ) = {
             let d = self.disk.read(cx);
             (
                 d.reclaimable(),
@@ -449,7 +462,10 @@ impl Render for ExternalDiskView {
                 "Updating the external disk scan. Cleanup will be available when it finishes.",
             ))
         } else if matches!(model_phase, Phase::Cleaning { .. }) {
-            Some(l("请等待当前清理结束", "Waiting for the current cleanup to finish."))
+            Some(l(
+                "请等待当前清理结束",
+                "Waiting for the current cleanup to finish.",
+            ))
         } else {
             None
         };
@@ -539,7 +555,9 @@ impl Render for ExternalDiskView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .when(all_selected || some_selected, |d| d.bg(cx.theme().primary))
+                                    .when(all_selected || some_selected, |d| {
+                                        d.bg(cx.theme().primary)
+                                    })
                                     .when(!all_selected && !some_selected, |d| {
                                         d.border_1()
                                             .border_color(cx.theme().muted_foreground.opacity(0.5))
@@ -548,7 +566,9 @@ impl Render for ExternalDiskView {
                                         d.child(icon_px(IconName::Check, px(10.), white()))
                                     })
                                     .when(some_selected, |d| {
-                                        d.child(div().w(px(7.)).h(px(2.)).rounded_full().bg(white()))
+                                        d.child(
+                                            div().w(px(7.)).h(px(2.)).rounded_full().bg(white()),
+                                        )
                                     }),
                             )
                             .child(
@@ -580,8 +600,12 @@ impl Render for ExternalDiskView {
                                 .font_weight(FontWeight::MEDIUM)
                                 .cursor_pointer()
                                 .when(is_safe, |d| {
-                                    d.bg(cx.theme().primary.opacity(if dark_bar { 0.22 } else { 0.13 }))
-                                        .text_color(cx.theme().primary)
+                                    d.bg(cx.theme().primary.opacity(if dark_bar {
+                                        0.22
+                                    } else {
+                                        0.13
+                                    }))
+                                    .text_color(cx.theme().primary)
                                 })
                                 .when(!is_safe, |d| {
                                     d.text_color(cx.theme().muted_foreground)
@@ -839,65 +863,61 @@ impl Render for ExternalDiskView {
                     .child(legend(&segments, free, cx))
                     // Segmented control: Reclaimable List | Map
                     .child(
-                        div()
-                            .pt(px(4.))
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .p(px(3.))
-                                    .rounded(px(9.))
-                                    .bg(cx.theme().muted)
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .id("ext-tab-list")
-                                            .px(px(12.))
-                                            .py(px(5.))
-                                            .rounded(px(7.))
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .cursor_pointer()
-                                            .when(!show_map, |d| {
-                                                d.bg(cx.theme().primary)
-                                                    .text_color(cx.theme().primary_foreground)
-                                            })
-                                            .when(show_map, |d| {
-                                                d.text_color(cx.theme().muted_foreground)
-                                                    .hover(|d| d.text_color(cx.theme().foreground))
-                                            })
-                                            .child(l("可以清理", "Reclaimable"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.model
-                                                    .update(cx, |m, cx| m.set_show_disk_map(false, cx));
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("ext-tab-map")
-                                            .px(px(12.))
-                                            .py(px(5.))
-                                            .rounded(px(7.))
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .cursor_pointer()
-                                            .when(show_map, |d| {
-                                                d.bg(cx.theme().primary)
-                                                    .text_color(cx.theme().primary_foreground)
-                                            })
-                                            .when(!show_map, |d| {
-                                                d.text_color(cx.theme().muted_foreground)
-                                                    .hover(|d| d.text_color(cx.theme().foreground))
-                                            })
-                                            .child(l("方块图", "Map"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.model
-                                                    .update(cx, |m, cx| m.set_show_disk_map(true, cx));
-                                            })),
-                                    ),
-                            ),
+                        div().pt(px(4.)).flex().items_center().child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .p(px(3.))
+                                .rounded(px(9.))
+                                .bg(cx.theme().muted)
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .id("ext-tab-list")
+                                        .px(px(12.))
+                                        .py(px(5.))
+                                        .rounded(px(7.))
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .cursor_pointer()
+                                        .when(!show_map, |d| {
+                                            d.bg(cx.theme().primary)
+                                                .text_color(cx.theme().primary_foreground)
+                                        })
+                                        .when(show_map, |d| {
+                                            d.text_color(cx.theme().muted_foreground)
+                                                .hover(|d| d.text_color(cx.theme().foreground))
+                                        })
+                                        .child(l("可以清理", "Reclaimable"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.model
+                                                .update(cx, |m, cx| m.set_show_disk_map(false, cx));
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("ext-tab-map")
+                                        .px(px(12.))
+                                        .py(px(5.))
+                                        .rounded(px(7.))
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .cursor_pointer()
+                                        .when(show_map, |d| {
+                                            d.bg(cx.theme().primary)
+                                                .text_color(cx.theme().primary_foreground)
+                                        })
+                                        .when(!show_map, |d| {
+                                            d.text_color(cx.theme().muted_foreground)
+                                                .hover(|d| d.text_color(cx.theme().foreground))
+                                        })
+                                        .child(l("方块图", "Map"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.model
+                                                .update(cx, |m, cx| m.set_show_disk_map(true, cx));
+                                        })),
+                                ),
+                        ),
                     ),
             )
             .child(body)
@@ -1003,12 +1023,12 @@ impl Render for ExternalDiskView {
                                 .flex_col()
                                 .gap(px(2.))
                                 .when(sel_count > 0, |d| {
-                                    d.cursor_pointer()
-                                        .hover(|d| d.opacity(0.8))
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    d.cursor_pointer().hover(|d| d.opacity(0.8)).on_click(
+                                        cx.listener(|this, _, _, cx| {
                                             this.show_selected_drawer = !this.show_selected_drawer;
                                             cx.notify();
-                                        }))
+                                        }),
+                                    )
                                 })
                                 .child(
                                     div()

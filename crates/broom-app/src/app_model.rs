@@ -21,8 +21,8 @@ use disk_core::system_scan::{
 use disk_core::tree::{Cancellation, ScanTree};
 use disk_core::volume::VolumeInfo;
 use disk_core::{firmlinks, paths, privacy, privileged};
-use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::*;
 
 use crate::external_disk::ExternalDisk;
@@ -44,7 +44,15 @@ pub enum Section {
 
 impl Section {
     /// Sections the sidebar groups under "Reclaim".
-    pub const RECLAIM: [Section; 7] = [Section::Project, Section::Media, Section::DevCache, Section::Model, Section::LargeFiles, Section::Apps, Section::AppData];
+    pub const RECLAIM: [Section; 7] = [
+        Section::Project,
+        Section::Media,
+        Section::DevCache,
+        Section::Model,
+        Section::LargeFiles,
+        Section::Apps,
+        Section::AppData,
+    ];
     /// The sidebar's last group.
     pub const EXPLORE: [Section; 2] = [Section::Disk, Section::Timeline];
 
@@ -105,9 +113,16 @@ pub fn kind_color(kind: ThingKind) -> Rgba {
 pub enum Phase {
     Idle,
     Loading,
-    Scanning { files: u64, bytes: u64 },
+    Scanning {
+        files: u64,
+        bytes: u64,
+    },
     Recognizing(String),
-    Cleaning { current: String, done: usize, total: usize },
+    Cleaning {
+        current: String,
+        done: usize,
+        total: usize,
+    },
 }
 
 /// Whether the index follows the disk.
@@ -181,15 +196,26 @@ impl CleanRun {
         let mut kinds: HashMap<&str, (ThingKind, String)> = HashMap::new();
         for t in things {
             for i in &t.items {
-                kinds.entry(i.id.as_str()).or_insert((t.kind, t.title.clone()));
+                kinds
+                    .entry(i.id.as_str())
+                    .or_insert((t.kind, t.title.clone()));
             }
         }
         CleanRun {
             rows: items
                 .iter()
                 .map(|item| {
-                    let (kind, group) = kinds.get(item.id.as_str()).cloned().unwrap_or((ThingKind::System, String::new()));
-                    Row { item: item.clone(), color: kind_color(kind), group: Some(group).filter(|g| !g.is_empty()), state: RowState::Waiting, note: None }
+                    let (kind, group) = kinds
+                        .get(item.id.as_str())
+                        .cloned()
+                        .unwrap_or((ThingKind::System, String::new()));
+                    Row {
+                        item: item.clone(),
+                        color: kind_color(kind),
+                        group: Some(group).filter(|g| !g.is_empty()),
+                        state: RowState::Waiting,
+                        note: None,
+                    }
                 })
                 .collect(),
             disk_name,
@@ -220,28 +246,47 @@ impl CleanRun {
 
     /// Items whose turn is over.
     pub fn settled(&self) -> usize {
-        self.rows.iter().filter(|r| r.state != RowState::Waiting && r.state != RowState::Running).count()
+        self.rows
+            .iter()
+            .filter(|r| r.state != RowState::Waiting && r.state != RowState::Running)
+            .count()
     }
 
     pub fn done(&self) -> usize {
-        self.rows.iter().filter(|r| r.state == RowState::Done).count()
+        self.rows
+            .iter()
+            .filter(|r| r.state == RowState::Done)
+            .count()
     }
 
     pub fn skipped(&self) -> usize {
-        self.rows.iter().filter(|r| matches!(r.state, RowState::Skipped(_))).count()
+        self.rows
+            .iter()
+            .filter(|r| matches!(r.state, RowState::Skipped(_)))
+            .count()
     }
 
     pub fn failed(&self) -> usize {
-        self.rows.iter().filter(|r| matches!(r.state, RowState::Failed(_))).count()
+        self.rows
+            .iter()
+            .filter(|r| matches!(r.state, RowState::Failed(_)))
+            .count()
     }
 
     pub fn not_run(&self) -> usize {
-        self.rows.iter().filter(|r| r.state == RowState::NotRun).count()
+        self.rows
+            .iter()
+            .filter(|r| r.state == RowState::NotRun)
+            .count()
     }
 
     /// Done items that went to the Trash: that space comes back when the Trash is emptied.
     pub fn trashed(&self) -> u64 {
-        self.rows.iter().filter(|r| r.state == RowState::Done && r.item.action.is_trash_only()).map(|r| r.item.estimate).sum()
+        self.rows
+            .iter()
+            .filter(|r| r.state == RowState::Done && r.item.action.is_trash_only())
+            .map(|r| r.item.estimate)
+            .sum()
     }
 
     fn measure(&mut self, free_now: u64, before: u64) {
@@ -263,7 +308,11 @@ impl CleanRun {
     }
 
     fn finish(&mut self) {
-        for r in self.rows.iter_mut().filter(|r| r.state == RowState::Waiting) {
+        for r in self
+            .rows
+            .iter_mut()
+            .filter(|r| r.state == RowState::Waiting)
+        {
             r.state = RowState::NotRun;
         }
         self.finished_at = Some(now());
@@ -470,7 +519,10 @@ impl AppModel {
 
     /// Zero-copy view of all recognized things on the startup disk.
     pub fn things_slice(&self) -> &[Thing] {
-        self.report.as_ref().map(|r| r.things.as_slice()).unwrap_or(&[])
+        self.report
+            .as_ref()
+            .map(|r| r.things.as_slice())
+            .unwrap_or(&[])
     }
 
     pub fn things(&self) -> Vec<Thing> {
@@ -485,13 +537,22 @@ impl AppModel {
             .filter(|t| t.kind == kind)
             .cloned()
             .collect();
-        out.sort_by(|a, b| a.reclaimable().cmp(&b.reclaimable()).reverse().then_with(|| b.bytes.cmp(&a.bytes)));
+        out.sort_by(|a, b| {
+            a.reclaimable()
+                .cmp(&b.reclaimable())
+                .reverse()
+                .then_with(|| b.bytes.cmp(&a.bytes))
+        });
         out
     }
 
     /// Recomputes O(1) summary stats whenever `report` or `selection` changes.
     fn rebuild_summary(&mut self) {
-        let things = self.report.as_ref().map(|r| r.things.as_slice()).unwrap_or(&[]);
+        let things = self
+            .report
+            .as_ref()
+            .map(|r| r.things.as_slice())
+            .unwrap_or(&[]);
         let mut summary = CachedSummary {
             plan: Planner::plan(things, Some(&self.selection)),
             ..Default::default()
@@ -520,7 +581,8 @@ impl AppModel {
         // Per-kind selected bytes using Planner to respect covered-item deduplication.
         for k in ThingKind::ALL {
             let subset: Vec<Thing> = things.iter().filter(|t| t.kind == k).cloned().collect();
-            summary.selected_bytes[kind_idx(k)] = Planner::plan(&subset, Some(&self.selection)).freed;
+            summary.selected_bytes[kind_idx(k)] =
+                Planner::plan(&subset, Some(&self.selection)).freed;
         }
         let pending_owned: Vec<Thing> = pending_things.into_iter().cloned().collect();
         let chosen = Planner::plan(&pending_owned, Some(&self.selection)).freed;
@@ -561,11 +623,19 @@ impl AppModel {
     }
 
     pub fn disk_things(&self, cx: &App) -> Vec<Thing> {
-        self.clean_disk.as_ref().map(|d| d.read(cx).things()).unwrap_or_else(|| self.things())
+        self.clean_disk
+            .as_ref()
+            .map(|d| d.read(cx).things())
+            .unwrap_or_else(|| self.things())
     }
 
     /// `focus`: the item just added from elsewhere (the map), which the sheet scrolls to and marks.
-    pub fn confirm_clean_up(&mut self, disk: Option<Entity<ExternalDisk>>, focus: Option<String>, cx: &mut Context<Self>) {
+    pub fn confirm_clean_up(
+        &mut self,
+        disk: Option<Entity<ExternalDisk>>,
+        focus: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.clean_custom_items = None;
         self.clean_disk = disk;
         self.clean_focus = focus;
@@ -575,7 +645,9 @@ impl AppModel {
 
     /// Opens the Clean Up confirmation sheet for the currently selected System Scan items.
     pub fn confirm_system_scan_clean(&mut self, cx: &mut Context<Self>) {
-        let Some(report) = &self.system_scan else { return };
+        let Some(report) = &self.system_scan else {
+            return;
+        };
         let items: Vec<ReclaimItem> = report
             .all_items()
             .into_iter()
@@ -600,7 +672,11 @@ impl AppModel {
 
     pub fn current_disk(&self, cx: &App) -> Option<Entity<ExternalDisk>> {
         match &self.page {
-            Page::Disk(id) => self.externals.iter().find(|d| d.read(cx).id == *id).cloned(),
+            Page::Disk(id) => self
+                .externals
+                .iter()
+                .find(|d| d.read(cx).id == *id)
+                .cloned(),
             _ => None,
         }
     }
@@ -678,7 +754,11 @@ impl AppModel {
     }
 
     pub fn toggle(&mut self, item: &ReclaimItem, cx: &mut Context<Self>) {
-        self.set_selected(&[item.id.clone()], !self.selection.contains(&item.id), cx);
+        self.set_selected(
+            std::slice::from_ref(&item.id),
+            !self.selection.contains(&item.id),
+            cx,
+        );
     }
 
     pub fn set_selected(&mut self, ids: &[String], on: bool, cx: &mut Context<Self>) {
@@ -734,7 +814,10 @@ impl AppModel {
     // ---- startup items management
 
     pub fn startup_enabled_count(&self) -> usize {
-        self.startup_groups.iter().map(StartupGroup::enabled_count).sum()
+        self.startup_groups
+            .iter()
+            .map(StartupGroup::enabled_count)
+            .sum()
     }
 
     pub fn refresh_startup_items(&mut self, cx: &mut Context<Self>) {
@@ -801,7 +884,12 @@ impl AppModel {
         .detach();
     }
 
-    pub fn toggle_startup_group(&mut self, items: Vec<StartupItem>, on: bool, cx: &mut Context<Self>) {
+    pub fn toggle_startup_group(
+        &mut self,
+        items: Vec<StartupItem>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
         let targets: Vec<StartupItem> = items.into_iter().filter(|i| i.enabled != on).collect();
         if targets.is_empty() {
             return;
@@ -870,7 +958,9 @@ impl AppModel {
     // ---- structured system junk scan
 
     pub fn system_scan_reclaimable(&self) -> u64 {
-        self.system_scan.as_ref().map_or(0, SystemScanReport::total_bytes)
+        self.system_scan
+            .as_ref()
+            .map_or(0, SystemScanReport::total_bytes)
     }
 
     pub fn apply_system_scan_selection(
@@ -916,7 +1006,10 @@ impl AppModel {
 
     /// The answer to the message box on screen.
     pub fn answer_alert(&mut self, button: usize, cx: &mut Context<Self>) {
-        let action = self.alert.take().and_then(|a| a.buttons.get(button).map(|b| b.action.clone()));
+        let action = self
+            .alert
+            .take()
+            .and_then(|a| a.buttons.get(button).map(|b| b.action.clone()));
         match action {
             Some(AlertAction::OpenUrl(url)) => crate::platform::open_url(&url),
             Some(AlertAction::Update) => {
@@ -982,7 +1075,10 @@ impl AppModel {
     }
 
     fn load_day_detail(&mut self) {
-        let day = self.timeline_day.clone().or_else(|| self.history.iter().map(|h| h.day.clone()).max());
+        let day = self
+            .timeline_day
+            .clone()
+            .or_else(|| self.history.iter().map(|h| h.day.clone()).max());
         let Some(day) = day else {
             self.day_detail = None;
             return;
@@ -1007,12 +1103,26 @@ impl AppModel {
         }
         let Some(tree) = &self.tree else { return };
         let h = paths::home_dir();
-        let dirs: Vec<String> = ["Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music"].iter().map(|d| format!("{h}/{d}")).collect();
+        let dirs: Vec<String> = [
+            "Documents",
+            "Desktop",
+            "Downloads",
+            "Pictures",
+            "Movies",
+            "Music",
+        ]
+        .iter()
+        .map(|d| format!("{h}/{d}"))
+        .collect();
         let mut total: u64 = 0;
         for d in &dirs {
             total += tree.find(d).map(|n| tree.size(n)).unwrap_or(0);
         }
-        for t in self.things_slice().iter().filter(|t| t.kind != ThingKind::System && t.kind != ThingKind::AppData) {
+        for t in self
+            .things_slice()
+            .iter()
+            .filter(|t| t.kind != ThingKind::System && t.kind != ThingKind::AppData)
+        {
             if let Some(p) = &t.path
                 && dirs.iter().any(|d| p.starts_with(&format!("{d}/")))
             {
@@ -1020,7 +1130,10 @@ impl AppModel {
             }
         }
         self.user_files = total;
-        self.applications = tree.find("/Applications").map(|n| tree.size(n)).unwrap_or(0);
+        self.applications = tree
+            .find("/Applications")
+            .map(|n| tree.size(n))
+            .unwrap_or(0);
     }
 
     pub fn new(_cx: &mut Context<Self>) -> AppModel {
@@ -1099,7 +1212,12 @@ impl AppModel {
         self.phase = Phase::Loading;
         cx.notify();
         let history = cx.background_spawn(async move { rs::history() });
-        let loaded = cx.background_spawn(async move { (rs::load(&rs::report_path()), rs::load_index(&rs::index_path())) });
+        let loaded = cx.background_spawn(async move {
+            (
+                rs::load(&rs::report_path()),
+                rs::load_index(&rs::index_path()),
+            )
+        });
         let task = cx.spawn(async move |this, cx| {
             let (report, tree) = loaded.await;
             let history = history.await;
@@ -1178,33 +1296,44 @@ impl AppModel {
         let progress: Relay<disk_core::fastscan::ScanProgress> = relay();
         let poll = {
             let progress = Arc::clone(&progress);
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(Duration::from_millis(120)).await;
-                let tick = progress.lock().expect("relay").take();
-                if this
-                    .update(cx, |m, cx| {
-                        if let (Phase::Scanning { .. }, Some(p)) = (&m.phase, tick) {
-                            m.phase = Phase::Scanning { files: p.files, bytes: p.bytes };
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    return;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(120))
+                        .await;
+                    let tick = progress.lock().expect("relay").take();
+                    if this
+                        .update(cx, |m, cx| {
+                            if let (Phase::Scanning { .. }, Some(p)) = (&m.phase, tick) {
+                                m.phase = Phase::Scanning {
+                                    files: p.files,
+                                    bytes: p.bytes,
+                                };
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
                 }
             })
         };
         // Changes made while scanning are replayed from here afterwards.
         let start_id = DiskWatcher::current_event_id();
-        let mut options = ScanOptions::default();
-        options.skip = privacy::roots_to_skip();
+        let options = ScanOptions {
+            skip: privacy::roots_to_skip(),
+            ..ScanOptions::default()
+        };
         let scan = cx.background_spawn(async move {
             ScanTree::scan(
                 &[firmlinks::DATA_ROOT.to_string()],
                 None,
                 &options,
                 None,
-                Some(Box::new(move |prog| *progress.lock().expect("relay") = Some(prog))),
+                Some(Box::new(move |prog| {
+                    *progress.lock().expect("relay") = Some(prog)
+                })),
             )
         });
         let task = cx.spawn(async move |this, cx| {
@@ -1246,7 +1375,10 @@ impl AppModel {
                 if background {
                     m.refreshing = true;
                 } else {
-                    m.phase = Phase::Recognizing(fmtx::l("正在识别项目、渲染帧和缓存…", "Recognizing projects, frames and caches…"));
+                    m.phase = Phase::Recognizing(fmtx::l(
+                        "正在识别项目、渲染帧和缓存…",
+                        "Recognizing projects, frames and caches…",
+                    ));
                 }
                 cx.notify();
             })
@@ -1308,7 +1440,8 @@ impl AppModel {
             .ok()
             .flatten();
         if let Some(saved) = saved {
-            cx.background_spawn(async move { rs::save(&saved, &rs::report_path()) }).await;
+            cx.background_spawn(async move { rs::save(&saved, &rs::report_path()) })
+                .await;
         }
         // Today's row of a thing changes with every recognition.
         let history = history.await;
@@ -1330,7 +1463,9 @@ impl AppModel {
                     self.baseline.insert(t.id.clone(), tree.size(n));
                 }
                 for i in &t.items {
-                    if let (Some(_), Some(n)) = (&i.path, i.path.as_ref().and_then(|p| tree.find(p))) {
+                    if let (Some(_), Some(n)) =
+                        (&i.path, i.path.as_ref().and_then(|p| tree.find(p)))
+                    {
                         self.baseline.insert(i.id.clone(), tree.size(n));
                     }
                 }
@@ -1378,12 +1513,17 @@ impl AppModel {
                     let mut i = item;
                     if size_now != old {
                         i.bytes = size_now;
-                        i.estimate = size_now.min((i.estimate as f64 * size_now as f64 / old as f64) as u64);
+                        i.estimate =
+                            size_now.min((i.estimate as f64 * size_now as f64 / old as f64) as u64);
                     }
                     items.push(i);
                 }
                 t.items = items;
-                if had_items && t.items.is_empty() && t.kind != ThingKind::System && t.kind != ThingKind::AppData {
+                if had_items
+                    && t.items.is_empty()
+                    && t.kind != ThingKind::System
+                    && t.kind != ThingKind::AppData
+                {
                     continue;
                 }
                 // A list of files (large files) is as big as the files still in it.
@@ -1398,16 +1538,29 @@ impl AppModel {
                         continue;
                     };
                     let size_now = tree.size(n);
-                    t.bytes = if size_now >= old { t.bytes + (size_now - old) } else { t.bytes - t.bytes.min(old - size_now) };
+                    t.bytes = if size_now >= old {
+                        t.bytes + (size_now - old)
+                    } else {
+                        t.bytes - t.bytes.min(old - size_now)
+                    };
                 }
                 things.push(t);
             }
             r.things = things;
             r.scanned = tree.unique_total();
         }
-        let mut ids: HashSet<String> = r.things.iter().flat_map(|t| t.items.iter().map(|i| i.id.clone())).collect();
+        let mut ids: HashSet<String> = r
+            .things
+            .iter()
+            .flat_map(|t| t.items.iter().map(|i| i.id.clone()))
+            .collect();
         for d in &self.externals {
-            ids.extend(d.read(cx).things().iter().flat_map(|t| t.items.iter().map(|i| i.id.clone())));
+            ids.extend(
+                d.read(cx)
+                    .things()
+                    .iter()
+                    .flat_map(|t| t.items.iter().map(|i| i.id.clone())),
+            );
         }
         if !self.selection.is_subset(&ids) {
             self.selection.retain(|id| ids.contains(id));
@@ -1443,10 +1596,15 @@ impl AppModel {
             return;
         }
         self.live = Some(Arc::new(Mutex::new(live)));
-        self.live_state = if since == 0 { LiveState::Live } else { LiveState::CatchingUp };
+        self.live_state = if since == 0 {
+            LiveState::Live
+        } else {
+            LiveState::CatchingUp
+        };
         let stop = Arc::new(AtomicBool::new(false));
         self.live_stop = Arc::clone(&stop);
-        self.live_task = Some(cx.spawn(async move |this, cx| Self::live_loop(this, cx, rx, stop).await));
+        self.live_task =
+            Some(cx.spawn(async move |this, cx| Self::live_loop(this, cx, rx, stop).await));
         self.wake();
         cx.notify();
     }
@@ -1466,11 +1624,19 @@ impl AppModel {
     }
 
     /// Wake up on events, and every half minute for put-off work and the volume numbers.
-    async fn live_loop(this: WeakEntity<Self>, cx: &mut AsyncApp, mut rx: UnboundedReceiver<()>, stop: Arc<AtomicBool>) {
+    async fn live_loop(
+        this: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        mut rx: UnboundedReceiver<()>,
+        stop: Arc<AtomicBool>,
+    ) {
         let mut first = true;
         while !stop.load(Ordering::Relaxed) {
             let tick = cx.background_executor().timer(Duration::from_secs(30));
-            if matches!(futures::future::select(rx.next(), tick).await, futures::future::Either::Right(_)) {
+            if matches!(
+                futures::future::select(rx.next(), tick).await,
+                futures::future::Either::Right(_)
+            ) {
                 // The timer went off: nothing to drain.
             }
             if stop.load(Ordering::Relaxed) {
@@ -1478,7 +1644,9 @@ impl AppModel {
             }
             // Let a burst of changes settle into one batch.
             if !first {
-                cx.background_executor().timer(Duration::from_millis(1200)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(1200))
+                    .await;
             }
             first = false;
             if stop.load(Ordering::Relaxed) {
@@ -1489,11 +1657,21 @@ impl AppModel {
     }
 
     async fn step(this: WeakEntity<Self>, cx: &mut AsyncApp) {
-        let held = this.read_with(cx, |m, _| (m.live.clone(), m.tree.clone())).ok();
-        let Some((Some(live), Some(tree))) = held else { return };
+        let held = this
+            .read_with(cx, |m, _| (m.live.clone(), m.tree.clone()))
+            .ok();
+        let Some((Some(live), Some(tree))) = held else {
+            return;
+        };
         // Each step reads, then changes, the tree on a background thread; the loop runs one at a time.
         let (l, t) = (Arc::clone(&live), Arc::clone(&tree));
-        let plan = cx.background_spawn(async move { l.lock().expect("live index lock").prepare(&t, Mode::Live, now()) }).await;
+        let plan = cx
+            .background_spawn(async move {
+                l.lock()
+                    .expect("live index lock")
+                    .prepare(&t, Mode::Live, now())
+            })
+            .await;
         if let Some(_why) = plan.rescan_all.clone() {
             this.update(cx, |m, cx| m.rescan(cx)).ok();
             return;
@@ -1517,18 +1695,22 @@ impl AppModel {
             this.update(cx, |m, cx| m.rescan(cx)).ok();
             return;
         };
-        
+
         this.update(cx, |m, cx| {
             if summary.changed > 0 {
                 m.dirty = true;
             }
             if summary.delta != 0 {
                 m.last_change = Some(now());
-                m.changed_since_recognition = m.changed_since_recognition.saturating_add(summary.delta.unsigned_abs());
+                m.changed_since_recognition = m
+                    .changed_since_recognition
+                    .saturating_add(summary.delta.unsigned_abs());
                 m.unshown_delta += summary.delta;
             }
             // Background churn (logs, caches) moves sizes by kilobytes all the time; redraw only when it shows.
-            if m.unshown_delta.unsigned_abs() >= 1_000_000 || (m.unshown_delta != 0 && now() - m.last_redraw > 15.0) {
+            if m.unshown_delta.unsigned_abs() >= 1_000_000
+                || (m.unshown_delta != 0 && now() - m.last_redraw > 15.0)
+            {
                 m.unshown_delta = 0;
                 m.last_redraw = now();
                 m.tree_revision += 1;
@@ -1552,7 +1734,11 @@ impl AppModel {
                 m.live_state = LiveState::Live;
                 // Back after a while, or in another language: recognize again with what changed meanwhile.
                 let again = match &m.base_report {
-                    Some(r) => now() - r.created_at > 600.0 || m.changed_since_recognition >= 50_000_000 || r.language.as_deref() != Some(fmtx::language()),
+                    Some(r) => {
+                        now() - r.created_at > 600.0
+                            || m.changed_since_recognition >= 50_000_000
+                            || r.language.as_deref() != Some(fmtx::language())
+                    }
                     None => true,
                 };
                 if again {
@@ -1564,7 +1750,10 @@ impl AppModel {
         })
         .ok();
         // Recognition and saving take seconds: they follow the step, not inside it.
-        let next = this.update(cx, |m, _| m.recognize_again.take()).ok().flatten();
+        let next = this
+            .update(cx, |m, _| m.recognize_again.take())
+            .ok()
+            .flatten();
         match next {
             Some(background) => Self::recognize_on(this.clone(), cx, background != 0).await,
             None => Self::maybe_recognize(this.clone(), cx).await,
@@ -1576,13 +1765,16 @@ impl AppModel {
     async fn maybe_recognize(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         let go = this
             .read_with(cx, |m, _| {
-                let Some(r) = &m.base_report else { return false };
+                let Some(r) = &m.base_report else {
+                    return false;
+                };
                 if m.live_state != LiveState::Live || m.phase != Phase::Idle {
                     return false;
                 }
                 let age = now() - r.created_at;
                 let quiet = m.last_change.is_none_or(|c| now() - c > 5.0);
-                (m.changed_since_recognition >= 1_000_000_000 && age > 120.0 && quiet) || (m.changed_since_recognition >= 50_000_000 && age > 1800.0)
+                (m.changed_since_recognition >= 1_000_000_000 && age > 120.0 && quiet)
+                    || (m.changed_since_recognition >= 50_000_000 && age > 1800.0)
             })
             .unwrap_or(false);
         if go {
@@ -1643,7 +1835,6 @@ impl AppModel {
         }
         self.dirty = false;
     }
-
 }
 
 // ---- external disks
@@ -1662,7 +1853,11 @@ impl AppModel {
         self.external_scan_tasks.retain(|id, _| ids.contains(id));
         let mut added = Vec::new();
         for v in mounted {
-            let known = self.externals.iter().find(|d| d.read(cx).id == v.uuid).cloned();
+            let known = self
+                .externals
+                .iter()
+                .find(|d| d.read(cx).id == v.uuid)
+                .cloned();
             if let Some(d) = known {
                 let renamed = d.read(cx).volume.path != v.path;
                 d.update(cx, |disk, cx| {
@@ -1679,7 +1874,13 @@ impl AppModel {
             self.externals.push(d.clone());
             added.push(d);
         }
-        self.externals.sort_by(|a, b| a.read(cx).volume.name.to_lowercase().cmp(&b.read(cx).volume.name.to_lowercase()));
+        self.externals.sort_by(|a, b| {
+            a.read(cx)
+                .volume
+                .name
+                .to_lowercase()
+                .cmp(&b.read(cx).volume.name.to_lowercase())
+        });
         for d in added {
             self.load_external(&d, cx);
         }
@@ -1692,35 +1893,43 @@ impl AppModel {
     fn load_external(&mut self, d: &Entity<ExternalDisk>, cx: &mut Context<Self>) {
         let disk_id = d.read(cx).id.clone();
         let (index, report_url) = (d.read(cx).index_path(), d.read(cx).report_path());
-        let loaded = cx.background_spawn(async move { (rs::load_index(&index), rs::load(&report_url)) });
+        let loaded =
+            cx.background_spawn(async move { (rs::load_index(&index), rs::load(&report_url)) });
         let d = d.downgrade();
         let task = cx.spawn(async move |this, cx| {
             let (tree, report) = loaded.await;
-            let fresh = d.update(cx, |disk, cx| {
-                if disk.tree.is_none() && disk.report.is_none() {
-                    disk.tree = tree.map(Arc::new);
-                    disk.report = report;
-                    disk.tree_revision += 1;
-                    cx.notify();
-                    return true;
-                }
-                false
-            })
-            .unwrap_or(false);
+            let fresh = d
+                .update(cx, |disk, cx| {
+                    if disk.tree.is_none() && disk.report.is_none() {
+                        disk.tree = tree.map(Arc::new);
+                        disk.report = report;
+                        disk.tree_revision += 1;
+                        cx.notify();
+                        return true;
+                    }
+                    false
+                })
+                .unwrap_or(false);
             if !fresh {
                 return;
             }
             this.update(cx, |m, cx| m.reset_selection(cx)).ok();
             if privacy::has_full_disk_access() {
                 let Some(disk) = d.upgrade() else { return };
-                this.update(cx, |m, cx| m.scan_external(&disk, false, cx)).ok();
+                this.update(cx, |m, cx| m.scan_external(&disk, false, cx))
+                    .ok();
             }
         });
         self.external_scan_tasks.insert(disk_id, task);
     }
 
     /// Scans an external disk and recognizes what is on it. `interactive`: the user asked, so full speed.
-    pub fn scan_external(&mut self, d: &Entity<ExternalDisk>, interactive: bool, cx: &mut Context<Self>) {
+    pub fn scan_external(
+        &mut self,
+        d: &Entity<ExternalDisk>,
+        interactive: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.demo.is_some() || d.read(cx).is_busy() || !self.externals.contains(d) {
             return;
         }
@@ -1737,33 +1946,40 @@ impl AppModel {
         let poll = {
             let progress = Arc::clone(&progress);
             let d = d.downgrade();
-            cx.spawn(async move |_this, cx| loop {
-                cx.background_executor().timer(Duration::from_millis(150)).await;
-                let tick = progress.lock().expect("relay").take().map(|p| p.files);
-                if tick.is_none() {
-                    continue;
-                }
-                if d.update(cx, |disk, cx| {
+            cx.spawn(async move |_this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    let tick = progress.lock().expect("relay").take().map(|p| p.files);
+                    if tick.is_none() {
+                        continue;
+                    }
+                    if d.update(cx, |disk, cx| {
                         disk.scanned_files = tick.unwrap_or(0);
                         cx.notify();
                     })
                     .is_err()
-                {
-                    return;
+                    {
+                        return;
+                    }
                 }
             })
         };
-        let mut options = ScanOptions::default();
-        options.background = !interactive;
+        let options = ScanOptions {
+            background: !interactive,
+            ..ScanOptions::default()
+        };
         let scanning = cx.background_spawn(async move {
-            let tree = ScanTree::scan(
+            ScanTree::scan(
                 &[path],
                 None,
                 &options,
                 Some(&cancel),
-                Some(Box::new(move |prog| *progress.lock().expect("relay") = Some(prog))),
-            );
-            tree
+                Some(Box::new(move |prog| {
+                    *progress.lock().expect("relay") = Some(prog)
+                })),
+            )
         });
         let disk_id = d.read(cx).id.clone();
         let d = d.clone();
@@ -1788,21 +2004,32 @@ impl AppModel {
                 tree
             });
             let tree = Arc::new(tree.await);
-            let text = fmtx::l("正在识别项目和渲染帧…", "Recognizing projects and render frames…");
+            let text = fmtx::l(
+                "正在识别项目和渲染帧…",
+                "Recognizing projects and render frames…",
+            );
             d.update(cx, |disk, cx| {
                 disk.tree = Some(Arc::clone(&tree));
                 disk.tree_revision += 1;
                 disk.phase = Phase::Recognizing(text);
                 cx.notify();
             });
-            let report = cx.background_spawn(async move { recognizers::recognize::external(&tree, &volume, 30, &|_: &str| {}) }).await;
+            let report = cx
+                .background_spawn(async move {
+                    recognizers::recognize::external(&tree, &volume, 30, &|_: &str| {})
+                })
+                .await;
             let url = d.read_with(cx, |disk, _| disk.report_path());
             {
                 let report = report.clone();
-                cx.background_spawn(async move { rs::save(&report, &url) }).await;
+                cx.background_spawn(async move { rs::save(&report, &url) })
+                    .await;
             }
             d.update(cx, |disk, cx| {
-                if let Some(v) = disk_core::volume::external_volumes().into_iter().find(|v| v.uuid == disk.id) {
+                if let Some(v) = disk_core::volume::external_volumes()
+                    .into_iter()
+                    .find(|v| v.uuid == disk.id)
+                {
                     disk.volume = v;
                 }
                 disk.report = Some(report);
@@ -1838,8 +2065,16 @@ impl AppModel {
     pub fn clean(&mut self, cx: &mut Context<Self>) {
         let custom_items = self.clean_custom_items.take();
         let is_custom = custom_items.is_some();
-        let disk = if is_custom { None } else { self.clean_disk.clone() };
-        let things = if is_custom { Vec::new() } else { self.disk_things(cx) };
+        let disk = if is_custom {
+            None
+        } else {
+            self.clean_disk.clone()
+        };
+        let things = if is_custom {
+            Vec::new()
+        } else {
+            self.disk_things(cx)
+        };
         let items = match custom_items {
             Some(list) => list,
             None => match &disk {
@@ -1865,7 +2100,10 @@ impl AppModel {
                 Self::clean_demo(this.clone(), is_custom, cx).await;
                 return;
             }
-            let mount = disk.as_ref().map(|d| d.read_with(cx, |d, _| d.volume.path.clone())).unwrap_or_else(|| firmlinks::DATA_ROOT.to_string());
+            let mount = disk
+                .as_ref()
+                .map(|d| d.read_with(cx, |d, _| d.volume.path.clone()))
+                .unwrap_or_else(|| firmlinks::DATA_ROOT.to_string());
             let before = VolumeInfo::free_bytes(&mount);
             // Twice a second, so the number grows while a big folder goes.
             // Foreground, so it needs nothing from the background executor's thread pool.
@@ -1874,18 +2112,21 @@ impl AppModel {
                 let mount = mount.clone();
                 async move |cx: &mut AsyncApp| {
                     loop {
-                    cx.background_executor().timer(Duration::from_millis(500)).await;
-                    let free = VolumeInfo::free_bytes(&mount);
-                    if this.update(cx, |m, cx| {
-                            if let Some(run) = &mut m.clean_run {
-                                run.measure(free, before);
-                            }
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(500))
+                            .await;
+                        let free = VolumeInfo::free_bytes(&mount);
+                        if this
+                            .update(cx, |m, cx| {
+                                if let Some(run) = &mut m.clean_run {
+                                    run.measure(free, before);
+                                }
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                 }
             });
@@ -1894,13 +2135,21 @@ impl AppModel {
             // dialog, and what it left running as root is stopped first.
             let elevate = crate::helper::is_on();
             for (n, item) in items.iter().enumerate() {
-                let stopping = this.read_with(cx, |m, _| m.clean_run.as_ref().is_some_and(CleanRun::stopping)).unwrap_or(true);
+                let stopping = this
+                    .read_with(cx, |m, _| {
+                        m.clean_run.as_ref().is_some_and(CleanRun::stopping)
+                    })
+                    .unwrap_or(true);
                 if stopping {
                     break;
                 }
                 let label = item.label.clone();
                 this.update(cx, |m, cx| {
-                    m.phase = Phase::Cleaning { current: label.clone(), done: n, total: items.len() };
+                    m.phase = Phase::Cleaning {
+                        current: label.clone(),
+                        done: n,
+                        total: items.len(),
+                    };
                     if let Some(run) = &mut m.clean_run
                         && let Some(row) = run.rows.get_mut(n)
                     {
@@ -1909,7 +2158,8 @@ impl AppModel {
                     cx.notify();
                 })
                 .ok();
-                let outcome = Self::run_one(this.clone(), cx, item.clone(), Arc::clone(&stop), elevate).await;
+                let outcome =
+                    Self::run_one(this.clone(), cx, item.clone(), Arc::clone(&stop), elevate).await;
                 this.update(cx, |m, cx| {
                     if let Some(run) = &mut m.clean_run
                         && let Some(row) = run.rows.get_mut(n)
@@ -1919,10 +2169,20 @@ impl AppModel {
                         match outcome.as_ref().map(|o| &o.status) {
                             None => {}
                             Some(Status::Done) => row.state = RowState::Done,
-                            Some(Status::Skipped) => row.state = RowState::Skipped(outcome.clone().map(|o| o.message).unwrap_or_default()),
-                            Some(Status::Failed) => row.state = RowState::Failed(outcome.clone().map(|o| o.message).unwrap_or_default()),
+                            Some(Status::Skipped) => {
+                                row.state = RowState::Skipped(
+                                    outcome.clone().map(|o| o.message).unwrap_or_default(),
+                                )
+                            }
+                            Some(Status::Failed) => {
+                                row.state = RowState::Failed(
+                                    outcome.clone().map(|o| o.message).unwrap_or_default(),
+                                )
+                            }
                             Some(Status::Stopped) => {
-                                row.state = RowState::Skipped(outcome.clone().map(|o| o.message).unwrap_or_default());
+                                row.state = RowState::Skipped(
+                                    outcome.clone().map(|o| o.message).unwrap_or_default(),
+                                );
                                 run.interrupted = true;
                             }
                         }
@@ -1955,7 +2215,8 @@ impl AppModel {
                     let url = d.read_with(cx, |d, _| d.report_path());
                     {
                         let saved = r.clone();
-                        cx.background_spawn(async move { rs::save(&saved, &url) }).await;
+                        cx.background_spawn(async move { rs::save(&saved, &url) })
+                            .await;
                     }
                     d.update(cx, |disk, cx| {
                         disk.report = Some(r);
@@ -1992,7 +2253,11 @@ impl AppModel {
                             for t in r.things.iter_mut() {
                                 t.items.retain(|i| !done_ids.contains(&i.id));
                             }
-                            r.things.retain(|t| !t.items.is_empty() || t.kind == ThingKind::System || t.kind == ThingKind::AppData);
+                            r.things.retain(|t| {
+                                !t.items.is_empty()
+                                    || t.kind == ThingKind::System
+                                    || t.kind == ThingKind::AppData
+                            });
                             m.base_report = Some(r.clone());
                             m.refresh_derived(cx);
                             Some(r)
@@ -2006,7 +2271,8 @@ impl AppModel {
                     .ok()
                     .flatten();
                 if let Some(saved) = saved {
-                    cx.background_spawn(async move { rs::save(&saved, &rs::report_path()) }).await;
+                    cx.background_spawn(async move { rs::save(&saved, &rs::report_path()) })
+                        .await;
                 }
             }
             this.update(cx, |m, cx| {
@@ -2036,7 +2302,13 @@ impl AppModel {
 
     /// One item on a background thread. The executor's notes and its one question ("force quit
     /// this program?") come back to the window, which answers through the model.
-    async fn run_one(this: WeakEntity<Self>, cx: &mut AsyncApp, item: ReclaimItem, stop: Arc<AtomicBool>, elevate: bool) -> Option<Outcome> {
+    async fn run_one(
+        this: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        item: ReclaimItem,
+        stop: Arc<AtomicBool>,
+        elevate: bool,
+    ) -> Option<Outcome> {
         type Ask = (ForceQuitPrompt, std::sync::mpsc::Sender<bool>);
         let (note_tx, note_rx) = std::sync::mpsc::channel::<String>();
         let (ask_tx, ask_rx) = std::sync::mpsc::channel::<Ask>();
@@ -2048,21 +2320,29 @@ impl AppModel {
             let ask_tx = ask_tx.clone();
             cx.background_spawn(async move {
                 let store = Store::open_default().ok();
-                let mut executor = Executor::new(store.as_ref(), |_: &str| {}).is_cancelled(move || stop.load(Ordering::Relaxed));
+                let mut executor = Executor::new(store.as_ref(), |_: &str| {})
+                    .is_cancelled(move || stop.load(Ordering::Relaxed));
                 executor = executor.note(move |text: &str| {
                     let _ = note_tx.send(text.to_string());
                 });
                 // Asked from this thread: it waits for the window's answer.
-                executor = executor.confirm_force_quit(move |blocked: &ReclaimItem, executable: &str, pid: i32| {
-                    let (answer_tx, answer_rx) = std::sync::mpsc::channel::<bool>();
-                    let prompt = ForceQuitPrompt { item_label: blocked.label.clone(), executable: executable.to_string(), pid };
-                    if ask_tx.send((prompt, answer_tx)).is_err() {
-                        return false;
-                    }
-                    answer_rx.recv().unwrap_or(false)
-                });
+                executor = executor.confirm_force_quit(
+                    move |blocked: &ReclaimItem, executable: &str, pid: i32| {
+                        let (answer_tx, answer_rx) = std::sync::mpsc::channel::<bool>();
+                        let prompt = ForceQuitPrompt {
+                            item_label: blocked.label.clone(),
+                            executable: executable.to_string(),
+                            pid,
+                        };
+                        if ask_tx.send((prompt, answer_tx)).is_err() {
+                            return false;
+                        }
+                        answer_rx.recv().unwrap_or(false)
+                    },
+                );
                 if elevate {
-                    executor = executor.elevate(|path: &str| privileged::helper_client::trash_app(path, 120.0));
+                    executor = executor
+                        .elevate(|path: &str| privileged::helper_client::trash_app(path, 120.0));
                 }
                 executor.run(std::slice::from_ref(&item)).first().cloned()
             })
@@ -2098,7 +2378,8 @@ impl AppModel {
                         arrived = true;
                         this.update(cx, |m, cx| {
                             if let Some(run) = &mut m.clean_run
-                                && let Some(n) = run.rows.iter().position(|r| r.state == RowState::Running)
+                                && let Some(n) =
+                                    run.rows.iter().position(|r| r.state == RowState::Running)
                             {
                                 run.note(text.clone(), n);
                                 cx.notify();
@@ -2116,7 +2397,11 @@ impl AppModel {
 
     /// Clean Up in demo mode: the items leave the lists and free space grows; nothing runs.
     async fn clean_demo(this: WeakEntity<Self>, is_custom: bool, cx: &mut AsyncApp) {
-        let count = this.read_with(cx, |m, _| m.clean_run.as_ref().map(|r| r.rows.len())).ok().flatten().unwrap_or(0);
+        let count = this
+            .read_with(cx, |m, _| m.clean_run.as_ref().map(|r| r.rows.len()))
+            .ok()
+            .flatten()
+            .unwrap_or(0);
         let mut ids: HashSet<String> = HashSet::new();
         for n in 0..count {
             let next = this
@@ -2128,7 +2413,11 @@ impl AppModel {
                     let row = run.rows.get_mut(n)?;
                     row.state = RowState::Running;
                     let item = row.item.clone();
-                    m.phase = Phase::Cleaning { current: item.label.clone(), done: n, total: count };
+                    m.phase = Phase::Cleaning {
+                        current: item.label.clone(),
+                        done: n,
+                        total: count,
+                    };
                     cx.notify();
                     Some(item)
                 })
@@ -2137,7 +2426,9 @@ impl AppModel {
             let Some(item) = next else { break };
             // Slow enough to watch; bigger items take a little longer.
             let wait = 500 + (item.estimate / 20_000_000).min(900);
-            cx.background_executor().timer(Duration::from_millis(wait)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(wait))
+                .await;
             let trash = item.action.is_trash_only();
             let estimate = item.estimate;
             ids.insert(item.id.clone());
@@ -2179,7 +2470,11 @@ impl AppModel {
                 for t in r.things.iter_mut() {
                     t.items.retain(|i| !ids.contains(&i.id));
                 }
-                r.things.retain(|t| !t.items.is_empty() || t.kind == ThingKind::System || t.kind == ThingKind::AppData);
+                r.things.retain(|t| {
+                    !t.items.is_empty()
+                        || t.kind == ThingKind::System
+                        || t.kind == ThingKind::AppData
+                });
                 m.set_report(r, cx);
                 m.volume.free += freed;
             }
@@ -2322,7 +2617,10 @@ fn demo_system_scan() -> SystemScanReport {
             None,
             Tier::Regenerable,
             ReclaimAction::Delete { path },
-            Some(fmtx::l("下次运行时自动重建", "rebuilt automatically when needed")),
+            Some(fmtx::l(
+                "下次运行时自动重建",
+                "rebuilt automatically when needed",
+            )),
             reason,
             pre,
         )
@@ -2350,36 +2648,90 @@ fn demo_system_scan() -> SystemScanReport {
                     SystemJunkGroup {
                         id: "demo-sys-caches".into(),
                         title: fmtx::l("系统缓存", "System Caches"),
-                        description: fmtx::l("系统应用产生的缓存与窗口状态", "Caches and window states created by system apps"),
+                        description: fmtx::l(
+                            "系统应用产生的缓存与窗口状态",
+                            "Caches and window states created by system apps",
+                        ),
                         app_path: None,
                         items: vec![
-                            del("d-sc-1", "com.apple.helpd", format!("{home}/Library/Caches/com.apple.helpd"), 480_000_000, fmtx::l("系统帮助缓存", "System Help cache"), true),
-                            del("d-sc-2", "com.apple.bird", format!("{home}/Library/Caches/com.apple.bird"), 340_000_000, fmtx::l("系统同步临时缓存", "System temporary cache"), true),
+                            del(
+                                "d-sc-1",
+                                "com.apple.helpd",
+                                format!("{home}/Library/Caches/com.apple.helpd"),
+                                480_000_000,
+                                fmtx::l("系统帮助缓存", "System Help cache"),
+                                true,
+                            ),
+                            del(
+                                "d-sc-2",
+                                "com.apple.bird",
+                                format!("{home}/Library/Caches/com.apple.bird"),
+                                340_000_000,
+                                fmtx::l("系统同步临时缓存", "System temporary cache"),
+                                true,
+                            ),
                         ],
                     },
                     SystemJunkGroup {
                         id: "demo-sys-logs".into(),
                         title: fmtx::l("系统日志", "System Logs"),
-                        description: fmtx::l("系统运行时产生的日志或诊断报告，用于系统监控或排错", "Runtime logs and diagnostic crash reports"),
+                        description: fmtx::l(
+                            "系统运行时产生的日志或诊断报告，用于系统监控或排错",
+                            "Runtime logs and diagnostic crash reports",
+                        ),
                         app_path: None,
                         items: vec![
-                            del("d-sl-1", "DiagnosticReports/WindowServer.ips", format!("{home}/Library/Logs/DiagnosticReports/WindowServer.ips"), 215_000_000, fmtx::l("系统崩溃与诊断日志", "System diagnostic report"), true),
-                            del("d-sl-2", "CoreSimulator/sim.log", format!("{home}/Library/Logs/CoreSimulator/sim.log"), 148_000_000, fmtx::l("系统运行日志", "System runtime log"), true),
+                            del(
+                                "d-sl-1",
+                                "DiagnosticReports/WindowServer.ips",
+                                format!("{home}/Library/Logs/DiagnosticReports/WindowServer.ips"),
+                                215_000_000,
+                                fmtx::l("系统崩溃与诊断日志", "System diagnostic report"),
+                                true,
+                            ),
+                            del(
+                                "d-sl-2",
+                                "CoreSimulator/sim.log",
+                                format!("{home}/Library/Logs/CoreSimulator/sim.log"),
+                                148_000_000,
+                                fmtx::l("系统运行日志", "System runtime log"),
+                                true,
+                            ),
                         ],
                     },
                     SystemJunkGroup {
                         id: "demo-sys-broken".into(),
                         title: fmtx::l("损坏的启动项", "Broken Startup Items"),
-                        description: fmtx::l("应用程序或服务被移除后，对应启动配置的残留文件", "Orphaned LaunchAgent plists whose target executable is missing"),
+                        description: fmtx::l(
+                            "应用程序或服务被移除后，对应启动配置的残留文件",
+                            "Orphaned LaunchAgent plists whose target executable is missing",
+                        ),
                         app_path: None,
-                        items: vec![trash("d-sb-1", "com.oldtool.updater.plist", format!("{home}/Library/LaunchAgents/com.oldtool.updater.plist"), 4096, fmtx::l("指向的程序已不存在", "Target program no longer exists"), true)],
+                        items: vec![trash(
+                            "d-sb-1",
+                            "com.oldtool.updater.plist",
+                            format!("{home}/Library/LaunchAgents/com.oldtool.updater.plist"),
+                            4096,
+                            fmtx::l("指向的程序已不存在", "Target program no longer exists"),
+                            true,
+                        )],
                     },
                     SystemJunkGroup {
                         id: "demo-sys-trash".into(),
                         title: fmtx::l("废纸篓", "Trash"),
-                        description: fmtx::l("清理前请确认废纸篓中的文件都是可删除的", "Items currently in your Trash"),
+                        description: fmtx::l(
+                            "清理前请确认废纸篓中的文件都是可删除的",
+                            "Items currently in your Trash",
+                        ),
                         app_path: None,
-                        items: vec![del("d-st-1", "old-export.mov", format!("{home}/.Trash/old-export.mov"), 740_000_000, fmtx::l("废纸篓中的项目", "Item in Trash"), false)],
+                        items: vec![del(
+                            "d-st-1",
+                            "old-export.mov",
+                            format!("{home}/.Trash/old-export.mov"),
+                            740_000_000,
+                            fmtx::l("废纸篓中的项目", "Item in Trash"),
+                            false,
+                        )],
                     },
                 ],
             },
@@ -2389,39 +2741,104 @@ fn demo_system_scan() -> SystemScanReport {
                     SystemJunkGroup {
                         id: "demo-aj-xcode".into(),
                         title: fmtx::l("Xcode 开发垃圾", "Xcode Dev Junk"),
-                        description: fmtx::l("默认清理 Xcode 缓存、构建中间产物及模拟器日志", "Xcode DerivedData, app caches, and Simulator logs"),
+                        description: fmtx::l(
+                            "默认清理 Xcode 缓存、构建中间产物及模拟器日志",
+                            "Xcode DerivedData, app caches, and Simulator logs",
+                        ),
                         app_path: Some("/Applications/Xcode.app".into()),
                         items: vec![
-                            del("d-ax-1", "DerivedData/Broom-abc", format!("{home}/Library/Developer/Xcode/DerivedData/Broom-abc"), 1_820_000_000, fmtx::l("Xcode 构建中间产物", "Xcode DerivedData"), true),
-                            del("d-ax-2", "com.apple.dt.Xcode", format!("{home}/Library/Caches/com.apple.dt.Xcode"), 310_000_000, fmtx::l("Xcode 应用缓存", "Xcode cache"), true),
+                            del(
+                                "d-ax-1",
+                                "DerivedData/Broom-abc",
+                                format!("{home}/Library/Developer/Xcode/DerivedData/Broom-abc"),
+                                1_820_000_000,
+                                fmtx::l("Xcode 构建中间产物", "Xcode DerivedData"),
+                                true,
+                            ),
+                            del(
+                                "d-ax-2",
+                                "com.apple.dt.Xcode",
+                                format!("{home}/Library/Caches/com.apple.dt.Xcode"),
+                                310_000_000,
+                                fmtx::l("Xcode 应用缓存", "Xcode cache"),
+                                true,
+                            ),
                         ],
                     },
                     SystemJunkGroup {
                         id: "demo-aj-wechat".into(),
                         title: fmtx::l("微信", "WeChat"),
-                        description: fmtx::l("清理微信缓存文件及运行日志，展开查看具体可清理项", "Caches and runtime logs for WeChat"),
+                        description: fmtx::l(
+                            "清理微信缓存文件及运行日志，展开查看具体可清理项",
+                            "Caches and runtime logs for WeChat",
+                        ),
                         app_path: Some("/Applications/WeChat.app".into()),
                         items: vec![
-                            del("d-aw-1", "运行日志 · log", format!("{home}/Library/Containers/com.tencent.xinWeChat/Data/Library/Logs/log"), 245_000_000, fmtx::l("应用运行日志文件", "App runtime logs"), true),
-                            del("d-aw-2", "容器缓存 · Caches", format!("{home}/Library/Containers/com.tencent.xinWeChat/Data/Library/Caches/com.tencent.xinWeChat"), 412_000_000, fmtx::l("应用缓存文件", "App cache"), true),
+                            del(
+                                "d-aw-1",
+                                "运行日志 · log",
+                                format!(
+                                    "{home}/Library/Containers/com.tencent.xinWeChat/Data/Library/Logs/log"
+                                ),
+                                245_000_000,
+                                fmtx::l("应用运行日志文件", "App runtime logs"),
+                                true,
+                            ),
+                            del(
+                                "d-aw-2",
+                                "容器缓存 · Caches",
+                                format!(
+                                    "{home}/Library/Containers/com.tencent.xinWeChat/Data/Library/Caches/com.tencent.xinWeChat"
+                                ),
+                                412_000_000,
+                                fmtx::l("应用缓存文件", "App cache"),
+                                true,
+                            ),
                         ],
                     },
                     SystemJunkGroup {
                         id: "demo-aj-other".into(),
                         title: fmtx::l("其它应用", "Other Apps"),
-                        description: fmtx::l("其余应用的缓存及运行日志文件", "Caches and runtime logs from remaining apps"),
+                        description: fmtx::l(
+                            "其余应用的缓存及运行日志文件",
+                            "Caches and runtime logs from remaining apps",
+                        ),
                         app_path: None,
                         items: vec![
-                            del("d-ao-1", "运行日志 · Warp", format!("{home}/Library/Logs/warp.log"), 42_000_000, fmtx::l("应用运行日志文件", "App runtime logs"), true),
-                            del("d-ao-2", "Code/Crashpad", format!("{home}/Library/Application Support/Code/Crashpad"), 68_000_000, fmtx::l("应用运行与崩溃日志", "App crash logs"), true),
+                            del(
+                                "d-ao-1",
+                                "运行日志 · Warp",
+                                format!("{home}/Library/Logs/warp.log"),
+                                42_000_000,
+                                fmtx::l("应用运行日志文件", "App runtime logs"),
+                                true,
+                            ),
+                            del(
+                                "d-ao-2",
+                                "Code/Crashpad",
+                                format!("{home}/Library/Application Support/Code/Crashpad"),
+                                68_000_000,
+                                fmtx::l("应用运行与崩溃日志", "App crash logs"),
+                                true,
+                            ),
                         ],
                     },
                     SystemJunkGroup {
                         id: "demo-aj-pkg".into(),
                         title: fmtx::l("安装包", "Installers"),
-                        description: fmtx::l("清理不用的安装包（移到废纸篓）", "Unused .dmg / .pkg installers in Downloads"),
+                        description: fmtx::l(
+                            "清理不用的安装包（移到废纸篓）",
+                            "Unused .dmg / .pkg installers in Downloads",
+                        ),
                         app_path: None,
-                        items: vec![trash("d-ap-1", "Docker.dmg", format!("{home}/Downloads/Docker.dmg"), 620_000_000, fmtx::l("下载目录中的安装包", "Installer in Downloads"), false)],
+                        items: vec![trash(
+                            "d-ap-1",
+                            "Docker.dmg",
+                            format!("{home}/Downloads/Docker.dmg"),
+                            620_000_000,
+                            fmtx::l("下载目录中的安装包", "Installer in Downloads"),
+                            false,
+                        )],
                     },
                 ],
             },
@@ -2431,23 +2848,53 @@ fn demo_system_scan() -> SystemScanReport {
                     SystemJunkGroup {
                         id: "demo-in-mail".into(),
                         title: fmtx::l("Mail 缓存", "Mail Cache"),
-                        description: fmtx::l("收发邮件会下载大量的附件，可以将不会用到的缓存移除", "Cached mail attachments and temporary previews"),
+                        description: fmtx::l(
+                            "收发邮件会下载大量的附件，可以将不会用到的缓存移除",
+                            "Cached mail attachments and temporary previews",
+                        ),
                         app_path: Some("/System/Applications/Mail.app".into()),
-                        items: vec![del("d-im-1", "com.apple.mail", format!("{home}/Library/Caches/com.apple.mail"), 520_000_000, fmtx::l("邮件附件缓存", "Mail cache"), true)],
+                        items: vec![del(
+                            "d-im-1",
+                            "com.apple.mail",
+                            format!("{home}/Library/Caches/com.apple.mail"),
+                            520_000_000,
+                            fmtx::l("邮件附件缓存", "Mail cache"),
+                            true,
+                        )],
                     },
                     SystemJunkGroup {
                         id: "demo-in-safari".into(),
                         title: "Safari".into(),
-                        description: fmtx::l("Safari 加载页面时缓存的一些网页或资源", "Cached web pages and resources for Safari"),
+                        description: fmtx::l(
+                            "Safari 加载页面时缓存的一些网页或资源",
+                            "Cached web pages and resources for Safari",
+                        ),
                         app_path: Some("/Applications/Safari.app".into()),
-                        items: vec![del("d-is-1", "com.apple.Safari", format!("{home}/Library/Caches/com.apple.Safari"), 940_000_000, fmtx::l("Safari 网页缓存", "Safari web cache"), true)],
+                        items: vec![del(
+                            "d-is-1",
+                            "com.apple.Safari",
+                            format!("{home}/Library/Caches/com.apple.Safari"),
+                            940_000_000,
+                            fmtx::l("Safari 网页缓存", "Safari web cache"),
+                            true,
+                        )],
                     },
                     SystemJunkGroup {
                         id: "demo-in-chrome".into(),
                         title: "Chrome".into(),
-                        description: fmtx::l("Chrome 加载页面时缓存的一些网页或资源", "Cached web pages and resources for Chrome"),
+                        description: fmtx::l(
+                            "Chrome 加载页面时缓存的一些网页或资源",
+                            "Cached web pages and resources for Chrome",
+                        ),
                         app_path: Some("/Applications/Google Chrome.app".into()),
-                        items: vec![del("d-ic-1", "Google/Chrome", format!("{home}/Library/Caches/Google/Chrome"), 1_750_000_000, fmtx::l("Chrome 网页缓存", "Chrome web cache"), true)],
+                        items: vec![del(
+                            "d-ic-1",
+                            "Google/Chrome",
+                            format!("{home}/Library/Caches/Google/Chrome"),
+                            1_750_000_000,
+                            fmtx::l("Chrome 网页缓存", "Chrome web cache"),
+                            true,
+                        )],
                     },
                 ],
             },

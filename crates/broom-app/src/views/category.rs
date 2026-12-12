@@ -16,7 +16,7 @@ use disk_core::fmt::{ago, bytes as fmt_bytes, l, now, tilde};
 use disk_core::model::{ReclaimItem, Thing, ThingKind, Tier};
 use disk_core::reclaim::Executor;
 
-use crate::app_model::{kind_color, AppModel, Phase};
+use crate::app_model::{AppModel, Phase, kind_color};
 use crate::views::components::{
     amount, big_number_bytes, glass_border_color, glass_toolbar_bg, icon_px, selected_items_list,
     tier_badge,
@@ -111,14 +111,13 @@ impl CategoryView {
                     .text_color(cx.theme().primary)
             })
             .when(!active, |d| {
-                d.text_color(cx.theme().muted_foreground)
-                    .hover(|d| {
-                        d.text_color(cx.theme().foreground).bg(if dark {
-                            white().opacity(0.07)
-                        } else {
-                            black().opacity(0.05)
-                        })
+                d.text_color(cx.theme().muted_foreground).hover(|d| {
+                    d.text_color(cx.theme().foreground).bg(if dark {
+                        white().opacity(0.07)
+                    } else {
+                        black().opacity(0.05)
                     })
+                })
             })
             .child(label)
             .on_click(on_click)
@@ -223,7 +222,9 @@ impl CategoryView {
                                         d.child(icon_px(IconName::Check, px(10.), white()))
                                     })
                                     .when(some_caches, |d| {
-                                        d.child(div().w(px(7.)).h(px(2.)).rounded_full().bg(white()))
+                                        d.child(
+                                            div().w(px(7.)).h(px(2.)).rounded_full().bg(white()),
+                                        )
                                     }),
                             )
                             .child(
@@ -313,9 +314,7 @@ impl CategoryView {
                 // Safe Only (preselected items in current view)
                 if !preselected_ids.is_empty() {
                     let is_exact_safe = preselected_ids.iter().all(|id| selection.contains(id))
-                        && non_preselected_ids
-                            .iter()
-                            .all(|id| !selection.contains(id));
+                        && non_preselected_ids.iter().all(|id| !selection.contains(id));
                     let sel_safe = preselected_ids.clone();
                     let desel_safe = non_preselected_ids.clone();
                     left_controls.push(Self::batch_chip(
@@ -459,7 +458,13 @@ impl CategoryView {
                     .items_center()
                     .gap(px(4.))
                     .children(sort_pills)
-                    .child(div().w(px(1.)).h(px(14.)).mx(px(3.)).bg(glass_border_color(cx)))
+                    .child(
+                        div()
+                            .w(px(1.))
+                            .h(px(14.))
+                            .mx(px(3.))
+                            .bg(glass_border_color(cx)),
+                    )
                     .child(expand_btn),
             )
             .into_any_element()
@@ -573,8 +578,12 @@ impl CategoryView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let expanded = self.expanded.contains(&t.id);
-        let selectable: Vec<&ReclaimItem> = t.items.iter().filter(|i| i.tier < Tier::Guide).collect();
-        let selected_count = selectable.iter().filter(|i| selection.contains(&i.id)).count();
+        let selectable: Vec<&ReclaimItem> =
+            t.items.iter().filter(|i| i.tier < Tier::Guide).collect();
+        let selected_count = selectable
+            .iter()
+            .filter(|i| selection.contains(&i.id))
+            .count();
         let color = kind_color(t.kind);
 
         let subtitle = {
@@ -611,7 +620,12 @@ impl CategoryView {
         let detail_pill = t
             .detail
             .as_ref()
-            .filter(|_| matches!(t.kind, ThingKind::Project | ThingKind::App | ThingKind::Browser))
+            .filter(|_| {
+                matches!(
+                    t.kind,
+                    ThingKind::Project | ThingKind::App | ThingKind::Browser
+                )
+            })
             .cloned();
         let reclaim = t.reclaimable();
         let ids: Vec<String> = selectable.iter().map(|i| i.id.clone()).collect();
@@ -662,12 +676,7 @@ impl CategoryView {
             ThingKind::App => Some(app_icon_tile(&t.path, &t.title, px(26.), demo)),
             ThingKind::Browser => {
                 let app_path = t.items.iter().find_map(|i| i.app.clone());
-                let fallback = t
-                    .title
-                    .split('·')
-                    .next()
-                    .map(str::trim)
-                    .unwrap_or(&t.title);
+                let fallback = t.title.split('·').next().map(str::trim).unwrap_or(&t.title);
                 if app_path.is_some() || demo {
                     Some(app_icon_tile(&app_path, fallback, px(26.), demo))
                 } else {
@@ -912,73 +921,70 @@ impl CategoryView {
             .collect();
 
         // App uninstall data paths (all paths except the .app bundle itself).
-        let app_data_section: Option<AnyElement> =
-            if item.app.is_some() && item.action.is_trash_only() {
-                let all_paths: Vec<String> = Executor::paths(&item.action)
-                    .into_iter()
-                    .skip(1)
-                    .collect();
-                if all_paths.is_empty() {
-                    None
-                } else {
-                    let show_all = self.expanded_app_data.contains(&item.id);
-                    let shown: Vec<String> = if show_all {
-                        all_paths.clone()
-                    } else {
-                        all_paths.iter().take(5).cloned().collect()
-                    };
-                    let remaining = all_paths.len().saturating_sub(shown.len());
-                    let tree = self.model.read(cx).tree.clone();
-                    let item_id = item.id.clone();
-                    Some(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .pt(px(2.))
-                            .children(shown.into_iter().map(|p| {
-                                let sz = tree
-                                    .as_ref()
-                                    .and_then(|tr| tr.find(&p).map(|n| tr.size(n)))
-                                    .filter(|&b| b >= 1_000_000)
-                                    .map(fmt_bytes);
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .text_size(px(11.))
-                                    .text_color(cx.theme().muted_foreground.opacity(0.8))
-                                    .child(div().truncate().child(tilde(&p)))
-                                    .when_some(sz, |d, s| {
-                                        d.child(div().flex_shrink_0().child(s))
-                                    })
-                                    .into_any_element()
-                            }))
-                            .when(remaining > 0, |d| {
-                                d.child(
-                                    div()
-                                        .id(ElementId::Name(format!("appdata-more-{item_id}").into()))
-                                        .text_size(px(11.))
-                                        .text_color(cx.theme().primary)
-                                        .cursor_pointer()
-                                        .pt(px(2.))
-                                        .child(l(
-                                            &format!("还有 {remaining} 处…"),
-                                            &format!("{remaining} more…"),
-                                        ))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.expanded_app_data.insert(item_id.clone());
-                                            cx.notify();
-                                        })),
-                                )
-                            })
-                            .into_any_element(),
-                    )
-                }
-            } else {
+        let app_data_section: Option<AnyElement> = if item.app.is_some()
+            && item.action.is_trash_only()
+        {
+            let all_paths: Vec<String> =
+                Executor::paths(&item.action).into_iter().skip(1).collect();
+            if all_paths.is_empty() {
                 None
-            };
+            } else {
+                let show_all = self.expanded_app_data.contains(&item.id);
+                let shown: Vec<String> = if show_all {
+                    all_paths.clone()
+                } else {
+                    all_paths.iter().take(5).cloned().collect()
+                };
+                let remaining = all_paths.len().saturating_sub(shown.len());
+                let tree = self.model.read(cx).tree.clone();
+                let item_id = item.id.clone();
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .pt(px(2.))
+                        .children(shown.into_iter().map(|p| {
+                            let sz = tree
+                                .as_ref()
+                                .and_then(|tr| tr.find(&p).map(|n| tr.size(n)))
+                                .filter(|&b| b >= 1_000_000)
+                                .map(fmt_bytes);
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_size(px(11.))
+                                .text_color(cx.theme().muted_foreground.opacity(0.8))
+                                .child(div().truncate().child(tilde(&p)))
+                                .when_some(sz, |d, s| d.child(div().flex_shrink_0().child(s)))
+                                .into_any_element()
+                        }))
+                        .when(remaining > 0, |d| {
+                            d.child(
+                                div()
+                                    .id(ElementId::Name(format!("appdata-more-{item_id}").into()))
+                                    .text_size(px(11.))
+                                    .text_color(cx.theme().primary)
+                                    .cursor_pointer()
+                                    .pt(px(2.))
+                                    .child(l(
+                                        &format!("还有 {remaining} 处…"),
+                                        &format!("{remaining} more…"),
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.expanded_app_data.insert(item_id.clone());
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .into_any_element(),
+                )
+            }
+        } else {
+            None
+        };
 
         let toggle_item = item.clone();
         let reveal_path = item.path.clone().filter(|_| !demo);
@@ -1124,11 +1130,22 @@ impl Render for CategoryView {
         let zh = disk_core::fmt::is_chinese();
         if zh != self.last_zh {
             self.last_zh = zh;
-            self.input
-                .update(cx, |inp, cx| inp.set_placeholder(l("搜索", "Search"), window, cx));
+            self.input.update(cx, |inp, cx| {
+                inp.set_placeholder(l("搜索", "Search"), window, cx)
+            });
         }
         let q = self.query.trim().to_lowercase();
-        let (mut things, all_things, selection, plan, occupied, reclaimable, demo, phase, helper_state) = {
+        let (
+            mut things,
+            all_things,
+            selection,
+            plan,
+            occupied,
+            reclaimable,
+            demo,
+            phase,
+            helper_state,
+        ) = {
             let m = self.model.read(cx);
             let things: Vec<Thing> = m
                 .things_of(self.kind)
@@ -1139,9 +1156,7 @@ impl Render for CategoryView {
                         || t.path
                             .as_deref()
                             .is_some_and(|p| p.to_lowercase().contains(&q))
-                        || t.items
-                            .iter()
-                            .any(|i| i.label.to_lowercase().contains(&q))
+                        || t.items.iter().any(|i| i.label.to_lowercase().contains(&q))
                 })
                 .collect();
             let helper_state = m
@@ -1154,7 +1169,11 @@ impl Render for CategoryView {
                 .unwrap_or((false, false));
             (
                 things,
-                if self.show_selected_drawer { m.things() } else { Vec::new() },
+                if self.show_selected_drawer {
+                    m.things()
+                } else {
+                    Vec::new()
+                },
                 m.selection.clone(),
                 m.plan(),
                 m.occupied(self.kind),
@@ -1194,7 +1213,10 @@ impl Render for CategoryView {
                 "正在更新启动盘的扫描结果，完成后可清理",
                 "Updating the startup disk scan. Cleanup will be available when it finishes.",
             )),
-            Phase::Cleaning { .. } => Some(l("请等待当前清理结束", "Waiting for the current cleanup to finish.")),
+            Phase::Cleaning { .. } => Some(l(
+                "请等待当前清理结束",
+                "Waiting for the current cleanup to finish.",
+            )),
         };
 
         let mut rows: Vec<AnyElement> = vec![self.header(occupied, reclaimable, cx)];
@@ -1358,12 +1380,12 @@ impl Render for CategoryView {
                                 .flex_col()
                                 .gap(px(2.))
                                 .when(sel_count > 0, |d| {
-                                    d.cursor_pointer()
-                                        .hover(|d| d.opacity(0.8))
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    d.cursor_pointer().hover(|d| d.opacity(0.8)).on_click(
+                                        cx.listener(|this, _, _, cx| {
                                             this.show_selected_drawer = !this.show_selected_drawer;
                                             cx.notify();
-                                        }))
+                                        }),
+                                    )
                                 })
                                 .child(
                                     div()

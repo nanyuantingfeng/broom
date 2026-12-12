@@ -78,11 +78,18 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
         };
         objc2::rc::autoreleasepool(|_| {
             if let Some(button) = item.button(mtm) {
-                button.setTitle(&objc2_foundation::NSString::from_str(&disk_core::fmt::bytes(
-                    init_free,
-                )));
+                button.setTitle(&objc2_foundation::NSString::from_str(
+                    &disk_core::fmt::bytes(init_free),
+                ));
             }
-            rebuild_menu(&menu, mtm, init_free, &[], &init_phase, init_release.as_deref());
+            rebuild_menu(
+                &menu,
+                mtm,
+                init_free,
+                &[],
+                &init_phase,
+                init_release.as_deref(),
+            );
         });
 
         let item_ev = item.clone();
@@ -188,7 +195,10 @@ unsafe fn rebuild_menu(
 
     for (label, bytes) in top {
         let line = NSMenuItem::new(mtm);
-        line.setTitle(&title(format!("{label} — {}", disk_core::fmt::bytes(*bytes))));
+        line.setTitle(&title(format!(
+            "{label} — {}",
+            disk_core::fmt::bytes(*bytes)
+        )));
         line.setEnabled(false);
         menu.addItem(&line);
     }

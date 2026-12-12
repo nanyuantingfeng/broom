@@ -704,12 +704,7 @@ mod tests {
             "com.example.qux",
             None,
         ); // left out
-        app(
-            &f,
-            "Applications/Broom.app",
-            "com.broom.Broom",
-            None,
-        );
+        app(&f, "Applications/Broom.app", "com.broom.Broom", None);
         std::os::unix::fs::symlink(
             f.path("Applications/Foo.app"),
             f.path("Applications/Link.app"),

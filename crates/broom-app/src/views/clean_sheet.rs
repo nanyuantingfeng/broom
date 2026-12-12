@@ -21,7 +21,10 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
         .flat_map(|t| t.items.iter().map(|i| (i.id.clone(), t.title.clone())))
         .collect();
     let focus = m.clean_focus.clone();
-    let disk_name = m.clean_disk.as_ref().map(|d| d.read(cx).volume.name.clone());
+    let disk_name = m
+        .clean_disk
+        .as_ref()
+        .map(|d| d.read(cx).volume.name.clone());
     let title = match &disk_name {
         Some(d) => l(
             &format!("清理「{d}」上的 {} 项", plan.items.len()),
@@ -33,7 +36,11 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
         ),
     };
 
-    let erase: Vec<&ReclaimItem> = plan.items.iter().filter(|i| i.tier == Tier::Erase).collect();
+    let erase: Vec<&ReclaimItem> = plan
+        .items
+        .iter()
+        .filter(|i| i.tier == Tier::Erase)
+        .collect();
     let uninstall: Vec<&ReclaimItem> = plan
         .items
         .iter()
@@ -77,7 +84,10 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
         ),
         (
             l("运行工具自带的清理命令", "Run the tool's own cleanup"),
-            l("工具自己知道哪些还在用", "the tool knows what is still in use"),
+            l(
+                "工具自己知道哪些还在用",
+                "the tool knows what is still in use",
+            ),
             rest.iter()
                 .copied()
                 .filter(|i| matches!(i.action, ReclaimAction::Command { .. }))

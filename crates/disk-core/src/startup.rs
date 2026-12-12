@@ -453,11 +453,7 @@ pub fn group_items(items: Vec<StartupItem>) -> Vec<StartupGroup> {
                 name.clone(),
                 path.clone(),
             ),
-            (None, _) => (
-                "unknown".to_string(),
-                l("未知应用", "Unknown App"),
-                None,
-            ),
+            (None, _) => ("unknown".to_string(), l("未知应用", "Unknown App"), None),
         };
         by_key
             .entry(key.clone())
@@ -524,7 +520,12 @@ pub fn set_enabled(item: &StartupItem, on: bool) -> Result<(), String> {
             // Best-effort live bootstrap / bootout so change takes effect right away.
             let sub = if on { "bootstrap" } else { "bootout" };
             let _ = shell::run_full(
-                &["/bin/launchctl".into(), sub.into(), domain, item.path.clone()],
+                &[
+                    "/bin/launchctl".into(),
+                    sub.into(),
+                    domain,
+                    item.path.clone(),
+                ],
                 None,
                 10.0,
                 &[],

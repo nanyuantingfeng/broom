@@ -13,7 +13,7 @@ use disk_core::fmt::{bytes as fmt_bytes, l};
 use disk_core::model::ThingKind;
 use disk_core::report_store::{DayDetail, DayPoint, ThingChange};
 
-use crate::app_model::{kind_color, AppModel};
+use crate::app_model::{AppModel, kind_color};
 use crate::views::components::{card_surface, icon_px};
 
 const STACKED_KINDS: [ThingKind; 5] = [
@@ -61,12 +61,7 @@ impl TimelineView {
                     .unwrap_or(0)
             })
             .collect();
-        let max_gb = day_totals
-            .iter()
-            .copied()
-            .max()
-            .unwrap_or(1) as f64
-            / 1e9;
+        let max_gb = day_totals.iter().copied().max().unwrap_or(1) as f64 / 1e9;
         let ceil_gb = nice_ceiling_gb(max_gb);
         let chart_h = 220.0_f32;
         let grid_color = cx.theme().border.opacity(0.65);
@@ -167,13 +162,11 @@ impl TimelineView {
             .flex()
             .flex_col()
             .justify_between()
-            .children(y_ticks.iter().map(|_| {
-                div()
-                    .w_full()
-                    .h(px(1.))
-                    .bg(grid_color)
-                    .into_any_element()
-            }));
+            .children(
+                y_ticks
+                    .iter()
+                    .map(|_| div().w_full().h(px(1.)).bg(grid_color).into_any_element()),
+            );
 
         let y_axis = div()
             .w(px(44.))
@@ -228,7 +221,10 @@ impl TimelineView {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(l("点任意一天查看下方变化明细", "Click any day to inspect changes below")),
+                            .child(l(
+                                "点任意一天查看下方变化明细",
+                                "Click any day to inspect changes below",
+                            )),
                     )
                     .child(
                         div()
@@ -244,19 +240,15 @@ impl TimelineView {
                     .items_start()
                     .gap(px(8.))
                     .child(
-                        div()
-                            .flex_1()
-                            .relative()
-                            .child(grid_overlay)
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex()
-                                    .items_end()
-                                    .gap(px(8.))
-                                    .px(px(6.))
-                                    .children(columns),
-                            ),
+                        div().flex_1().relative().child(grid_overlay).child(
+                            div()
+                                .relative()
+                                .flex()
+                                .items_end()
+                                .gap(px(8.))
+                                .px(px(6.))
+                                .children(columns),
+                        ),
                     )
                     .child(y_axis),
             )
@@ -280,10 +272,7 @@ impl TimelineView {
                 })
             })
             .collect();
-        let max_gb = points
-            .iter()
-            .map(|(_, gb, _)| *gb)
-            .fold(1.0_f64, f64::max);
+        let max_gb = points.iter().map(|(_, gb, _)| *gb).fold(1.0_f64, f64::max);
         let ceil_gb = nice_ceiling_gb(max_gb);
         let chart_h = 140.0_f32;
         let line_color: Hsla = rgb(0x30d158).into();
@@ -364,7 +353,12 @@ impl TimelineView {
                 for (pt, selected) in coords {
                     let r = if selected { px(5.) } else { px(3.5) };
                     let outer = Bounds::centered_at(pt, size(r * 2., r * 2.));
-                    window.paint_quad(fill(outer, dot_bg).corner_radii(r).border_color(line_color).border_widths(px(2.)));
+                    window.paint_quad(
+                        fill(outer, dot_bg)
+                            .corner_radii(r)
+                            .border_color(line_color)
+                            .border_widths(px(2.)),
+                    );
                 }
             },
         )
@@ -398,7 +392,11 @@ impl TimelineView {
                 let short = if d.len() >= 10 { &d[5..10] } else { d.as_str() };
                 div()
                     .text_size(px(10.5))
-                    .font_weight(if *sel { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                    .font_weight(if *sel {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
                     .text_color(if *sel {
                         cx.theme().foreground
                     } else {
@@ -458,7 +456,9 @@ impl TimelineView {
         let subtitle = match &detail.previous_day {
             Some(prev) => l(
                 &format!("和 {prev} 相比，变化最大的排在前面。点上面的柱子换一天。"),
-                &format!("Compared with {prev}, biggest changes first. Click a bar above to pick another day."),
+                &format!(
+                    "Compared with {prev}, biggest changes first. Click a bar above to pick another day."
+                ),
             ),
             None => l(
                 "这是第一天的记录，还没有可以比较的日子。",
@@ -487,50 +487,59 @@ impl TimelineView {
             let total_bytes: u64 = items.iter().filter_map(|c| c.bytes).sum();
             let total_change: i64 = items.iter().map(|c| c.change()).sum();
 
-            let mut section_rows: Vec<AnyElement> = vec![div()
-                .id(ElementId::Name(format!("tl-grp-{kind:?}").into()))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .py(px(10.))
-                .px(px(6.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .hover(|d| d.bg(cx.theme().muted.opacity(0.5)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.folded.contains(&kind) {
-                        this.folded.remove(&kind);
-                    } else {
-                        this.folded.insert(kind);
-                    }
-                    cx.notify();
-                }))
-                .child(icon_px(
-                    if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    },
-                    px(14.),
-                    cx.theme().muted_foreground.opacity(0.75),
-                ))
-                .child(div().size(px(8.)).rounded_full().bg(kind_color(kind)))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cx.theme().foreground)
-                        .child(kind.title()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(items.len().to_string()),
-                )
-                .child(div().flex_1())
-                .child(numbers_cols(Some(total_bytes), total_change, false, has_prev, true, cx))
-                .into_any_element()];
+            let mut section_rows: Vec<AnyElement> = vec![
+                div()
+                    .id(ElementId::Name(format!("tl-grp-{kind:?}").into()))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .py(px(10.))
+                    .px(px(6.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(cx.theme().muted.opacity(0.5)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.folded.contains(&kind) {
+                            this.folded.remove(&kind);
+                        } else {
+                            this.folded.insert(kind);
+                        }
+                        cx.notify();
+                    }))
+                    .child(icon_px(
+                        if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        },
+                        px(14.),
+                        cx.theme().muted_foreground.opacity(0.75),
+                    ))
+                    .child(div().size(px(8.)).rounded_full().bg(kind_color(kind)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child(kind.title()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(items.len().to_string()),
+                    )
+                    .child(div().flex_1())
+                    .child(numbers_cols(
+                        Some(total_bytes),
+                        total_change,
+                        false,
+                        has_prev,
+                        true,
+                        cx,
+                    ))
+                    .into_any_element(),
+            ];
 
             if open {
                 for item in shown {
@@ -636,9 +645,7 @@ fn numbers_cols(
     bold: bool,
     cx: &App,
 ) -> AnyElement {
-    let bytes_text = bytes
-        .map(fmt_bytes)
-        .unwrap_or_else(|| l("已不在", "gone"));
+    let bytes_text = bytes.map(fmt_bytes).unwrap_or_else(|| l("已不在", "gone"));
     let delta_text = if is_new {
         l("新出现", "new")
     } else if change == 0 {
@@ -737,24 +744,24 @@ impl Render for TimelineView {
         }
 
         let subtitle = if days.len() < 3 {
-            let first = days
-                .first()
-                .cloned()
-                .unwrap_or_else(|| l("今天", "today"));
+            let first = days.first().cloned().unwrap_or_else(|| l("今天", "today"));
             l(
                 &format!("从 {first} 开始记录。每次扫描都会存一笔，过几天就能看出是谁在长。"),
-                &format!("Recording since {first}. Every scan adds a point; in a few days you'll see what grows."),
+                &format!(
+                    "Recording since {first}. Every scan adds a point; in a few days you'll see what grows."
+                ),
             )
         } else {
-            l("每天各类东西占用的空间。", "Space used by each kind, per day.")
+            l(
+                "每天各类东西占用的空间。",
+                "Space used by each kind, per day.",
+            )
         };
 
-        let stacked_chart = (!days.is_empty()).then(|| {
-            self.render_stacked_chart(&days, &by_day, chosen.as_deref(), cx)
-        });
-        let free_chart = (!free_by_day.is_empty()).then(|| {
-            self.render_free_chart(&days, &free_by_day, chosen.as_deref(), cx)
-        });
+        let stacked_chart = (!days.is_empty())
+            .then(|| self.render_stacked_chart(&days, &by_day, chosen.as_deref(), cx));
+        let free_chart = (!free_by_day.is_empty())
+            .then(|| self.render_free_chart(&days, &free_by_day, chosen.as_deref(), cx));
         let breakdown = detail
             .as_ref()
             .filter(|d| !d.things.is_empty())

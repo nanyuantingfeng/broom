@@ -83,7 +83,10 @@ pub struct SystemScanReport {
 
 impl SystemScanReport {
     pub fn total_bytes(&self) -> u64 {
-        self.categories.iter().map(SystemCategory::total_bytes).sum()
+        self.categories
+            .iter()
+            .map(SystemCategory::total_bytes)
+            .sum()
     }
 
     pub fn all_items(&self) -> Vec<ReclaimItem> {
@@ -254,7 +257,8 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
                 items.push(it);
             }
         }
-        let mail_container = format!("{home}/Library/Containers/com.apple.mail/Data/Library/Caches");
+        let mail_container =
+            format!("{home}/Library/Containers/com.apple.mail/Data/Library/Caches");
         for child in direct_children(&mail_container, &off_limits) {
             let b = measure_path(&child, tree);
             if b < 64_000 {
@@ -346,7 +350,11 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         (
             "chrome",
             "Chrome",
-            &["Google/Chrome", "Google/Chrome Beta", "Google/Chrome Canary"],
+            &[
+                "Google/Chrome",
+                "Google/Chrome Beta",
+                "Google/Chrome Canary",
+            ],
             "/Applications/Google Chrome.app",
         ),
         (
@@ -440,9 +448,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
 
     // Download quarantine log (macOS QuarantineEventsV2).
     {
-        let qdb = format!(
-            "{home}/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2"
-        );
+        let qdb = format!("{home}/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2");
         if paths::exists(&qdb) && !privacy::is_inside(&qdb, &off_limits) {
             let count = foreign_db::count(&qdb, "LSQuarantineEvent", None).unwrap_or(0);
             if count > 0 {
@@ -606,7 +612,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         if b < 256_000 {
             continue;
         }
-        if let Some(app) = match_installed(&name) {
+        if let Some(app) = match_installed(name) {
             let is_open = guards::main_program_of_app(&app.path, &running).is_some();
             if let Some(mut it) = delete_item(
                 "app-cache",
@@ -683,7 +689,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         if b < 16_000 {
             continue;
         }
-        if let Some(app) = match_installed(&name) {
+        if let Some(app) = match_installed(name) {
             if let Some(mut it) = delete_item(
                 "app-log",
                 child.clone(),
@@ -736,7 +742,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         if cid == "com.apple.mail" || cid == "com.apple.Safari" {
             continue;
         }
-        let matched = match_installed(&cid);
+        let matched = match_installed(cid);
         for (sub, kind_label, tag, reason) in [
             (
                 "Data/Library/Caches",
@@ -815,7 +821,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         if matches!(dir_name, "Broom" | "MobileSync" | "CrashReporter") {
             continue;
         }
-        let matched = match_installed(&dir_name);
+        let matched = match_installed(dir_name);
         for sub_name in [
             "Cache",
             "Code Cache",
@@ -838,7 +844,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
             let reason = if is_log {
                 l("应用运行与崩溃日志", "Application runtime & crash logs")
             } else {
-                l("应用运行缓存（Electron/Chromium）", "Application runtime cache")
+                l(
+                    "应用运行缓存（Electron/Chromium）",
+                    "Application runtime cache",
+                )
             };
             if let Some(app) = matched {
                 let is_open = guards::main_program_of_app(&app.path, &running).is_some();
@@ -929,7 +938,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
                 child.clone(),
                 paths::last_component(&child),
                 b,
-                l("下载目录中的安装包，移到废纸篓可恢复", "Installer in Downloads (moves to Trash)"),
+                l(
+                    "下载目录中的安装包，移到废纸篓可恢复",
+                    "Installer in Downloads (moves to Trash)",
+                ),
                 false,
             ) {
                 claimed.insert(child);
@@ -940,7 +952,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
             child.clone(),
             paths::last_component(&child),
             b,
-            l("下载目录文件，清理前请确认可删除", "File in Downloads; verify before trashing"),
+            l(
+                "下载目录文件，清理前请确认可删除",
+                "File in Downloads; verify before trashing",
+            ),
             false,
         ) {
             download_other_items.push(it);
@@ -951,7 +966,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         app_groups.push(SystemJunkGroup {
             id: "appjunk:installers".into(),
             title: l("安装包", "Installers"),
-            description: l("清理不用的安装包（移到废纸篓）", "Unused .dmg / .pkg installers in Downloads"),
+            description: l(
+                "清理不用的安装包（移到废纸篓）",
+                "Unused .dmg / .pkg installers in Downloads",
+            ),
             app_path: None,
             items: installer_items,
         });
@@ -985,7 +1003,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         system_groups.push(SystemJunkGroup {
             id: "sysjunk:caches".into(),
             title: l("系统缓存", "System Caches"),
-            description: l("系统应用产生的缓存与窗口状态", "Caches and window states created by system apps"),
+            description: l(
+                "系统应用产生的缓存与窗口状态",
+                "Caches and window states created by system apps",
+            ),
             app_path: None,
             items: system_cache_items,
         });
@@ -1046,7 +1067,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
             ipod_photo,
             "iPod Photo Cache",
             b,
-            l("iOS 设备同步时产生的照片缓存", "Photo sync cache generated for iOS devices"),
+            l(
+                "iOS 设备同步时产生的照片缓存",
+                "Photo sync cache generated for iOS devices",
+            ),
             true,
         ) {
             system_groups.push(SystemJunkGroup {
@@ -1110,7 +1134,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
             child.clone(),
             paths::last_component(&child),
             b,
-            l("iOS 设备本地备份，请确认不再需要", "Local iOS device backup"),
+            l(
+                "iOS 设备本地备份，请确认不再需要",
+                "Local iOS device backup",
+            ),
             false,
         ) {
             ios_backups.push(it);
@@ -1143,7 +1170,10 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
             child.clone(),
             paths::last_component(&child),
             b,
-            l("废纸篓中的项目，清理后将永久移除", "Item in Trash; permanently removed when cleaned"),
+            l(
+                "废纸篓中的项目，清理后将永久移除",
+                "Item in Trash; permanently removed when cleaned",
+            ),
             false,
         ) {
             it.tier = Tier::Yours;

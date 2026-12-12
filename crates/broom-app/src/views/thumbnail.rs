@@ -62,9 +62,8 @@ fn decode_nsworkspace_icon(path: &str) -> Option<Arc<RenderImage>> {
             CGSize::new(ICON_PX as f64, ICON_PX as f64),
         );
         // SAFETY: `proposed` is a valid mutable rect; nil context/hints are documented by AppKit.
-        let cg_img = unsafe {
-            icon.CGImageForProposedRect_context_hints(&mut proposed, None, None)
-        }?;
+        let cg_img =
+            unsafe { icon.CGImageForProposedRect_context_hints(&mut proposed, None, None) }?;
         let space = CGColorSpace::new_device_rgb()?;
         let mut buf = vec![0u8; ICON_PX * ICON_PX * 4];
         let bitmap_info =

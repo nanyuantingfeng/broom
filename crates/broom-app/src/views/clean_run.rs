@@ -116,7 +116,11 @@ impl Render for CleanRunView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().text_sm().child(l("没有进行中的清理", "No run in progress")));
+                .child(
+                    div()
+                        .text_sm()
+                        .child(l("没有进行中的清理", "No run in progress")),
+                );
         };
         let finished = run.finished();
         let stopping = !finished && run.stopping();
@@ -335,8 +339,11 @@ fn progress_ring(run: &CleanRun, cx: &App) -> impl IntoElement {
                 let hr = px(radius * scale);
                 let halo = Bounds::centered_at(center, size(hr * 2., hr * 2.));
                 window.paint_quad(
-                    fill(halo, glow_tint.opacity(if dark { alpha * 1.4 } else { alpha }))
-                        .corner_radii(hr),
+                    fill(
+                        halo,
+                        glow_tint.opacity(if dark { alpha * 1.4 } else { alpha }),
+                    )
+                    .corner_radii(hr),
                 );
             }
 
@@ -499,9 +506,17 @@ fn row_view(r: &Row, cx: &App) -> AnyElement {
             .flex()
             .items_center()
             .justify_center()
-            .child(div().w(px(7.)).h(px(1.5)).rounded_full().bg(cx.theme().muted_foreground))
+            .child(
+                div()
+                    .w(px(7.))
+                    .h(px(1.5))
+                    .rounded_full()
+                    .bg(cx.theme().muted_foreground),
+            )
             .into_any_element(),
-        RowState::Failed(_) => icon_px(IconName::CircleX, px(16.), cx.theme().danger).into_any_element(),
+        RowState::Failed(_) => {
+            icon_px(IconName::CircleX, px(16.), cx.theme().danger).into_any_element()
+        }
     };
 
     let where_ = r
@@ -566,14 +581,7 @@ fn row_view(r: &Row, cx: &App) -> AnyElement {
                     r.note
                         .clone()
                         .filter(|_| matches!(r.state, RowState::Running)),
-                    |d, n| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().primary)
-                                .child(n),
-                        )
-                    },
+                    |d, n| d.child(div().text_xs().text_color(cx.theme().primary).child(n)),
                 )
                 .when_some(r.state.message().map(|m| m.to_string()), |d, why| {
                     d.child(

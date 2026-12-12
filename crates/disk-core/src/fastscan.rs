@@ -2132,47 +2132,53 @@ mod tests {
 
     #[test]
     fn scan_save_load_round_trip() {
-        let dir = std::env::temp_dir().join("smd-scan-test");
+        let dir = std::env::temp_dir().join("broom-scan-test");
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("proj/node_modules/x")).unwrap();
-        std::fs::write(dir.join("proj/package.json"), "{}").unwrap();
-        std::fs::write(dir.join("proj/node_modules/x/big.js"), vec![0u8; 2 << 20]).unwrap();
-        std::fs::write(dir.join("small.txt"), "hi".repeat(1000)).unwrap();
-        let root = dir.to_str().unwrap().to_string();
+        std::fs::create_dir_all(dir.join("proj/node_modules/x")).expect("create fixture dirs");
+        std::fs::write(dir.join("proj/package.json"), "{}").expect("write package.json");
+        std::fs::write(dir.join("proj/node_modules/x/big.js"), vec![0u8; 2 << 20])
+            .expect("write big.js");
+        std::fs::write(dir.join("small.txt"), "hi".repeat(1000)).expect("write small.txt");
+        let root = dir.to_str().expect("utf8 path").to_string();
         let t = scan(
-            &[root.clone()],
+            std::slice::from_ref(&root),
             None,
             &ScanOptions::default(),
             None,
             &mut None,
         )
-        .unwrap();
+        .expect("scan fixture");
         let rootn = t.node(0).first_child();
         assert_eq!(t.find(root.as_bytes()), Some((rootn, true)));
-        let proj = t.find(format!("{root}/proj").as_bytes()).unwrap().0;
+        let proj = t.find(format!("{root}/proj").as_bytes()).expect("proj").0;
         assert!(t.node(proj).markers() & M_PACKAGE_JSON != 0);
         let nm = t
             .find(format!("{root}/proj/node_modules").as_bytes())
-            .unwrap()
+            .expect("node_modules")
             .0;
         assert!(t.node(nm).flags() & F_COLLAPSED != 0);
         assert!(t.node(nm).t_files() >= 1);
         dump(&t, 0, 0);
         let f = dir.join("idx.bin");
-        t.save(&f).unwrap();
-        let t2 = Tree::load(&f).unwrap();
+        t.save(&f).expect("save index");
+        let t2 = Tree::load(&f).expect("load index");
         assert_eq!(t2.count(), t.count());
         // Reachable nodes are stored in pre-order, so indices come back in a new order.
         let nm2 = t2
             .find(format!("{root}/proj/node_modules").as_bytes())
-            .unwrap()
+            .expect("node_modules in loaded tree")
             .0;
         assert_eq!(t2.raw_path(nm2), t.raw_path(nm));
         assert_eq!(t2.node(nm2).t_alloc(), t.node(nm).t_alloc());
         assert_eq!(t2.node(nm2).t_files(), t.node(nm).t_files());
         assert_eq!(
             t2.find(format!("{root}/proj/nope").as_bytes()),
-            Some((t2.find(format!("{root}/proj").as_bytes()).unwrap().0, false))
+            Some((
+                t2.find(format!("{root}/proj").as_bytes())
+                    .expect("proj in loaded tree")
+                    .0,
+                false
+            ))
         );
     }
 }

@@ -12,7 +12,7 @@ use gpui_kit::*;
 use disk_core::fmt::{ago, bytes as fmt_bytes, count as fmt_count, l, now, tilde};
 use disk_core::model::{ReclaimItem, Thing, ThingKind, Tier};
 
-use crate::app_model::{kind_color, AppModel, LiveState, Phase, Section};
+use crate::app_model::{AppModel, LiveState, Phase, Section, kind_color};
 
 /// Crisp Lucide icon for each sidebar section.
 pub fn section_icon(section: Section) -> IconName {
@@ -260,7 +260,12 @@ fn legend_item(color: Hsla, title: String, bytes: u64, cx: &App) -> AnyElement {
         .items_center()
         .gap(px(6.))
         .child(div().size(px(8.)).rounded_full().bg(color).flex_shrink_0())
-        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(title))
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(title),
+        )
         .child(
             div()
                 .text_xs()
@@ -307,8 +312,16 @@ pub fn status_pill(m: &AppModel, cx: &App) -> Option<AnyElement> {
         Phase::Idle | Phase::Cleaning { .. } => return None,
         Phase::Loading => l("正在载入…", "Loading…"),
         Phase::Scanning { files, bytes } => l(
-            &format!("正在扫描 {} 个文件 · {}", fmt_count(*files as i64), fmt_bytes(*bytes)),
-            &format!("Scanning {} files · {}", fmt_count(*files as i64), fmt_bytes(*bytes)),
+            &format!(
+                "正在扫描 {} 个文件 · {}",
+                fmt_count(*files as i64),
+                fmt_bytes(*bytes)
+            ),
+            &format!(
+                "Scanning {} files · {}",
+                fmt_count(*files as i64),
+                fmt_bytes(*bytes)
+            ),
         ),
         Phase::Recognizing(msg) => msg.clone(),
     };
@@ -333,8 +346,17 @@ pub fn status_pill(m: &AppModel, cx: &App) -> Option<AnyElement> {
                 black().opacity(0.09)
             })
             .shadow_lg()
-            .child(Spinner::new().with_size(Size::Small).color(cx.theme().primary))
-            .child(div().text_sm().text_color(cx.theme().foreground).child(text))
+            .child(
+                Spinner::new()
+                    .with_size(Size::Small)
+                    .color(cx.theme().primary),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(text),
+            )
             .into_any_element(),
     )
 }
@@ -343,7 +365,10 @@ pub fn status_pill(m: &AppModel, cx: &App) -> Option<AnyElement> {
 pub fn first_scan_view(m: &AppModel, cx: &App) -> impl IntoElement {
     let (headline, detail, stats) = match &m.phase {
         Phase::Scanning { files, bytes } => (
-            l("第一次需要扫描整块磁盘", "The first run scans the whole disk"),
+            l(
+                "第一次需要扫描整块磁盘",
+                "The first run scans the whole disk",
+            ),
             l(
                 "大约一分钟。之后它跟着磁盘实时更新，打开就是最新结果。",
                 "About a minute. After that it follows the disk live, so results are current whenever you open it.",
@@ -418,7 +443,11 @@ pub fn first_scan_view(m: &AppModel, cx: &App) -> impl IntoElement {
                             .gap_2()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                            .child(Spinner::new().with_size(Size::XSmall).color(cx.theme().primary))
+                            .child(
+                                Spinner::new()
+                                    .with_size(Size::XSmall)
+                                    .color(cx.theme().primary),
+                            )
                             .child(l(
                                 &format!("{} 个文件", fmt_count(files as i64)),
                                 &format!("{} files", fmt_count(files as i64)),
@@ -426,7 +455,11 @@ pub fn first_scan_view(m: &AppModel, cx: &App) -> impl IntoElement {
                     )
                 })
                 .when(stats.is_none(), |d| {
-                    d.child(Spinner::new().with_size(Size::Medium).color(cx.theme().primary))
+                    d.child(
+                        Spinner::new()
+                            .with_size(Size::Medium)
+                            .color(cx.theme().primary),
+                    )
                 }),
         )
 }
@@ -454,7 +487,12 @@ pub fn live_badge(m: &AppModel, cx: &App) -> impl IntoElement {
         .items_center()
         .gap(px(6.))
         .child(div().size(px(7.)).rounded_full().bg(color).flex_shrink_0())
-        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(label))
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
 }
 
 /// Interactive list of currently ticked items, letting users review and untick right in place.
@@ -465,7 +503,8 @@ pub fn selected_items_list(
     max_height: Pixels,
     cx: &App,
 ) -> impl IntoElement {
-    let mut group_map: std::collections::HashMap<&str, (&str, ThingKind)> = std::collections::HashMap::new();
+    let mut group_map: std::collections::HashMap<&str, (&str, ThingKind)> =
+        std::collections::HashMap::new();
     for t in things {
         for i in &t.items {
             group_map.insert(i.id.as_str(), (t.title.as_str(), t.kind));
@@ -506,7 +545,11 @@ pub fn selected_items_list(
                         .justify_center()
                         .cursor_pointer()
                         .flex_shrink_0()
-                        .child(icon_px(IconName::Check, px(12.), cx.theme().primary_foreground))
+                        .child(icon_px(
+                            IconName::Check,
+                            px(12.),
+                            cx.theme().primary_foreground,
+                        ))
                         .on_click(move |_, _, cx| {
                             model_click.update(cx, |m, cx| m.toggle(&item_clone, cx));
                         }),
@@ -554,14 +597,7 @@ pub fn selected_items_list(
         .w_full()
         .overflow_y_scrollbar()
         .id("selected-items-scroll")
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .children(rows),
-        )
+        .child(div().w_full().flex().flex_col().gap(px(2.)).children(rows))
 }
 
 /// Formatted amount for a `ReclaimItem`: record count for erased items, byte estimate otherwise.

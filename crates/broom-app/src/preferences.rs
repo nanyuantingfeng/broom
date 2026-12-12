@@ -38,9 +38,13 @@ impl Appearance {
 
     pub fn save(&self) {
         match self {
-            Appearance::System => NSUserDefaults::standardUserDefaults().removeObjectForKey(&NSString::from_str(APPEARANCE_KEY)),
+            Appearance::System => NSUserDefaults::standardUserDefaults()
+                .removeObjectForKey(&NSString::from_str(APPEARANCE_KEY)),
             _ => unsafe {
-                NSUserDefaults::standardUserDefaults().setObject_forKey(Some(&NSString::from_str(self.raw())), &NSString::from_str(APPEARANCE_KEY))
+                NSUserDefaults::standardUserDefaults().setObject_forKey(
+                    Some(&NSString::from_str(self.raw())),
+                    &NSString::from_str(APPEARANCE_KEY),
+                )
             },
         }
     }
@@ -57,8 +61,12 @@ impl Appearance {
     pub fn apply(a: Appearance, cx: &mut App) {
         let named = match a {
             Appearance::System => None,
-            Appearance::Light => NSAppearance::appearanceNamed(&NSString::from_str("NSAppearanceNameAqua")),
-            Appearance::Dark => NSAppearance::appearanceNamed(&NSString::from_str("NSAppearanceNameDarkAqua")),
+            Appearance::Light => {
+                NSAppearance::appearanceNamed(&NSString::from_str("NSAppearanceNameAqua"))
+            }
+            Appearance::Dark => {
+                NSAppearance::appearanceNamed(&NSString::from_str("NSAppearanceNameDarkAqua"))
+            }
         };
         NSApplication::sharedApplication(mS()).setAppearance(named.as_deref());
         match a {
@@ -143,7 +151,13 @@ impl Language {
     /// macOS reads a per-app choice from `AppleLanguages` in the app's own preferences at
     /// launch, so a change shows after the app reopens. The `broom` command keeps following the system.
     pub fn saved() -> Language {
-        first_language(bundle_persistent_domain()).map_or(Language::System, |l| if l.starts_with("zh") { Language::Zh } else { Language::En })
+        first_language(bundle_persistent_domain()).map_or(Language::System, |l| {
+            if l.starts_with("zh") {
+                Language::Zh
+            } else {
+                Language::En
+            }
+        })
     }
 
     pub fn save(&self) {
@@ -153,8 +167,16 @@ impl Language {
         unsafe {
             match self {
                 Language::System => d.removeObjectForKey(&key),
-                Language::Zh => d.setObject_forKey(Some(&*NSArray::from_retained_slice(&[NSString::from_str("zh-Hans")])), &key),
-                Language::En => d.setObject_forKey(Some(&*NSArray::from_retained_slice(&[NSString::from_str("en")])), &key),
+                Language::Zh => d.setObject_forKey(
+                    Some(&*NSArray::from_retained_slice(&[NSString::from_str(
+                        "zh-Hans",
+                    )])),
+                    &key,
+                ),
+                Language::En => d.setObject_forKey(
+                    Some(&*NSArray::from_retained_slice(&[NSString::from_str("en")])),
+                    &key,
+                ),
             }
         }
     }
@@ -180,12 +202,13 @@ fn global_domain_is_chinese() -> Option<bool> {
 }
 
 fn defaults_string(key: &str) -> Option<String> {
-    NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str(key)).map(|s| s.to_string())
+    NSUserDefaults::standardUserDefaults()
+        .stringForKey(&NSString::from_str(key))
+        .map(|s| s.to_string())
 }
 
 /// The app's own persistent domain: the dictionary System Settings writes `AppleLanguages` into.
-fn bundle_persistent_domain() -> Option<Domain>
-{
+fn bundle_persistent_domain() -> Option<Domain> {
     let id = bundle_id()?;
     NSUserDefaults::standardUserDefaults().persistentDomainForName(&NSString::from_str(&id))
 }
@@ -201,9 +224,14 @@ fn first_language(domain: Option<Domain>) -> Option<String> {
 
 pub fn bundle_id() -> Option<String> {
     // SAFETY: plain Foundation calls.
-    NSBundle::mainBundle().bundleIdentifier()
+    NSBundle::mainBundle()
+        .bundleIdentifier()
         .map(|s| s.to_string())
-        .or_else(|| std::env::current_exe().ok().and_then(|p| p.file_stem().map(|n| n.to_string_lossy().into_owned())))
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.file_stem().map(|n| n.to_string_lossy().into_owned()))
+        })
 }
 
 /// Whether Broom keeps a Dock icon while it lives only in the menu bar.
@@ -222,7 +250,8 @@ impl DockIcon {
     }
 
     pub fn set_enabled(on: bool) {
-        NSUserDefaults::standardUserDefaults().setBool_forKey(on, &NSString::from_str(DOCK_ICON_KEY));
+        NSUserDefaults::standardUserDefaults()
+            .setBool_forKey(on, &NSString::from_str(DOCK_ICON_KEY));
     }
 }
 

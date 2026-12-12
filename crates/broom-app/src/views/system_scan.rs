@@ -98,9 +98,7 @@ impl SystemScanView {
                     .border_color(cx.theme().muted_foreground.opacity(0.45))
                     .hover(|d| d.border_color(color))
             })
-            .when(all, |d| {
-                d.child(icon_px(IconName::Check, px(11.), white()))
-            })
+            .when(all, |d| d.child(icon_px(IconName::Check, px(11.), white())))
             .when(some, |d| {
                 d.child(div().w(px(8.)).h(px(2.)).rounded_full().bg(white()))
             })
@@ -177,33 +175,31 @@ impl SystemScanView {
                     .flex()
                     .items_start()
                     .gap(px(10.))
-                    .child(
-                        div().pt(px(1.)).child(Self::tri_checkbox(
-                            format!("ss-lchk-{}", item.id),
-                            selected,
-                            false,
-                            rgb(0x007aff),
-                            cx,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.model.update(cx, |m, cx| {
-                                    if selected {
-                                        m.apply_system_scan_selection(
-                                            &[],
-                                            std::slice::from_ref(&id_toggle),
-                                            cx,
-                                        );
-                                    } else {
-                                        m.apply_system_scan_selection(
-                                            std::slice::from_ref(&id_toggle),
-                                            &[],
-                                            cx,
-                                        );
-                                    }
-                                });
-                            }),
-                        )),
-                    )
+                    .child(div().pt(px(1.)).child(Self::tri_checkbox(
+                        format!("ss-lchk-{}", item.id),
+                        selected,
+                        false,
+                        rgb(0x007aff),
+                        cx,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.model.update(cx, |m, cx| {
+                                if selected {
+                                    m.apply_system_scan_selection(
+                                        &[],
+                                        std::slice::from_ref(&id_toggle),
+                                        cx,
+                                    );
+                                } else {
+                                    m.apply_system_scan_selection(
+                                        std::slice::from_ref(&id_toggle),
+                                        &[],
+                                        cx,
+                                    );
+                                }
+                            });
+                        }),
+                    )))
                     .child(
                         div()
                             .flex_1()
@@ -297,7 +293,10 @@ impl SystemScanView {
         let dark = cx.theme().mode.is_dark();
         let expanded = self.expanded_groups.contains(&group.id);
         let ids: Vec<String> = group.items.iter().map(|i| i.id.clone()).collect();
-        let sel_count = ids.iter().filter(|id| selection.contains(id.as_str())).count();
+        let sel_count = ids
+            .iter()
+            .filter(|id| selection.contains(id.as_str()))
+            .count();
         let all_sel = !ids.is_empty() && sel_count == ids.len();
         let some_sel = sel_count > 0 && !all_sel;
         let sel_bytes: u64 = group
@@ -307,13 +306,8 @@ impl SystemScanView {
             .map(|i| i.estimate)
             .sum();
         let total_bytes = group.total_bytes();
-        let total_records: Option<usize> = (total_bytes == 0).then(|| {
-            group
-                .items
-                .iter()
-                .filter_map(|i| i.records)
-                .sum::<usize>()
-        });
+        let total_records: Option<usize> =
+            (total_bytes == 0).then(|| group.items.iter().filter_map(|i| i.records).sum::<usize>());
 
         let group_id = group.id.clone();
         let ids_click = ids.clone();
@@ -429,10 +423,9 @@ impl SystemScanView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(cx.theme().foreground)
                                     .child(match total_records {
-                                        Some(n) if n > 0 => l(
-                                            &format!("{n} 条"),
-                                            &format!("{n} records"),
-                                        ),
+                                        Some(n) if n > 0 => {
+                                            l(&format!("{n} 条"), &format!("{n} records"))
+                                        }
                                         _ => fmt_bytes(total_bytes),
                                     }),
                             )
@@ -448,13 +441,7 @@ impl SystemScanView {
                     ),
             )
             .when(expanded, |d| {
-                d.child(
-                    div()
-                        .pb(px(6.))
-                        .flex()
-                        .flex_col()
-                        .children(leaves),
-                )
+                d.child(div().pb(px(6.)).flex().flex_col().children(leaves))
             })
             .into_any_element()
     }
@@ -472,7 +459,10 @@ impl SystemScanView {
             .iter()
             .flat_map(|g| g.items.iter().map(|i| i.id.clone()))
             .collect();
-        let sel_count = ids.iter().filter(|id| selection.contains(id.as_str())).count();
+        let sel_count = ids
+            .iter()
+            .filter(|id| selection.contains(id.as_str()))
+            .count();
         let all_sel = !ids.is_empty() && sel_count == ids.len();
         let some_sel = sel_count > 0 && !all_sel;
         let total = cat.total_bytes();
@@ -631,7 +621,7 @@ impl Render for SystemScanView {
                                 })
                             })
                             .collect();
-                        (!groups.is_empty()).then(|| SystemCategory {
+                        (!groups.is_empty()).then_some(SystemCategory {
                             kind: cat.kind,
                             groups,
                         })
@@ -685,11 +675,13 @@ impl Render for SystemScanView {
             .map(|cat| self.render_category_card(cat, &selection, demo, cx))
             .collect();
 
-        let all_selected = !all_ids.is_empty()
-            && all_ids.iter().all(|id| selection.contains(id.as_str()));
+        let all_selected =
+            !all_ids.is_empty() && all_ids.iter().all(|id| selection.contains(id.as_str()));
         let is_exact_safe = !pre_ids.is_empty()
             && pre_ids.iter().all(|id| selection.contains(id.as_str()))
-            && non_pre_ids.iter().all(|id| !selection.contains(id.as_str()));
+            && non_pre_ids
+                .iter()
+                .all(|id| !selection.contains(id.as_str()));
 
         let ids_all_click = all_ids.clone();
         let ids_clear_click = all_ids.clone();

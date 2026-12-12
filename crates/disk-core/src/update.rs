@@ -1076,11 +1076,7 @@ mod tests {
             Err(UpdateError::MissingAsset("SHA256SUMS".into()))
         );
         assert_eq!(
-            parse(&release(
-                "v0.5.0",
-                true,
-                &["SHA256SUMS", "Broom-0.5.0.zip"]
-            )),
+            parse(&release("v0.5.0", true, &["SHA256SUMS", "Broom-0.5.0.zip"])),
             Err(UpdateError::NoRelease)
         );
         assert_eq!(
@@ -1095,12 +1091,8 @@ mod tests {
 
     #[test]
     fn takes_links_from_github_only() {
-        let json = String::from_utf8(release(
-            "v0.5.0",
-            false,
-            &["SHA256SUMS", "Broom-0.5.0.zip"],
-        ))
-        .expect("utf8");
+        let json = String::from_utf8(release("v0.5.0", false, &["SHA256SUMS", "Broom-0.5.0.zip"]))
+            .expect("utf8");
         let json = json.replace(
             r#""html_url":"https://github.com"#,
             r#""html_url":"http://example.com"#,
@@ -1205,15 +1197,9 @@ mod tests {
         let a = "a".repeat(64);
         let b = "B".repeat(64);
         let sums = format!("{a}  Broom-0.5.0.dmg\n{b}  Broom-0.5.0.zip\n");
-        assert_eq!(
-            checksum(&sums, "Broom-0.5.0.zip"),
-            Some(b.to_lowercase())
-        );
+        assert_eq!(checksum(&sums, "Broom-0.5.0.zip"), Some(b.to_lowercase()));
         assert_eq!(checksum(&sums, "Broom-0.5.zip"), None);
-        assert_eq!(
-            checksum("short  Broom-0.5.0.zip", "Broom-0.5.0.zip"),
-            None
-        );
+        assert_eq!(checksum("short  Broom-0.5.0.zip", "Broom-0.5.0.zip"), None);
     }
 
     #[test]

@@ -10,12 +10,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use disk_core::fmt::{bytes as fmt_bytes, count as fmt_count, l};
-use disk_core::model::{ThingKind};
+use disk_core::model::ThingKind;
 
-use crate::app_model::{kind_color, AppModel, Page, Section};
+use crate::app_model::{AppModel, Page, Section, kind_color};
 use crate::views::components::{
-    big_number_bytes, capacity_bar, card_surface, icon_px, kind_icon, legend, live_badge,
-    segments, selected_items_list,
+    big_number_bytes, capacity_bar, card_surface, icon_px, kind_icon, legend, live_badge, segments,
+    selected_items_list,
 };
 
 pub struct OverviewView {
@@ -134,7 +134,8 @@ impl OverviewView {
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.model.update(cx, |m, cx| m.set_page(Page::Section(section), cx));
+                this.model
+                    .update(cx, |m, cx| m.set_page(Page::Section(section), cx));
             }))
             .child(
                 div()
