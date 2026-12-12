@@ -113,18 +113,115 @@ if [[ "$NOTARIZE" == "true" ]]; then
 fi
 
 # 3. Create compressed DMG with Broom.app + /Applications symlink
+#
+# Use an explicit UDRW -> attach (-nobrowse) -> copy -> detach (with retry and
+# -force fallback) -> convert (UDZO) flow instead of `hdiutil create -srcfolder`.
+# On macOS 15 CI runners, Spotlight (mds) / XProtect frequently grabs the
+# temporary volume mounted by `-srcfolder`, causing its internal non-forced
+# unmount to abort with `hdiutil: create failed - Resource busy`.
 echo "==> Creating ${DMG_NAME}..."
-DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/broom-dmg.XXXXXX")"
-trap 'rm -rf "$DMG_STAGE"' EXIT
-cp -R "$APP_BUNDLE" "$DMG_STAGE/Broom.app"
-ln -s /Applications "$DMG_STAGE/Applications"
+DMG_WORK="$(mktemp -d "${TMPDIR:-/tmp}/broom-dmg.XXXXXX")"
+DMG_MOUNT="$DMG_WORK/mount"
+RW_DMG="$DMG_WORK/Broom-rw.dmg"
+ATTACH_DEV=""
 
-hdiutil create \
-  -volname "Broom" \
-  -srcfolder "$DMG_STAGE" \
-  -ov \
-  -format UDZO \
-  "$DMG_PATH" >/dev/null
+cleanup_dmg_work() {
+  if [[ -n "${ATTACH_DEV:-}" ]]; then
+    hdiutil detach -force "$ATTACH_DEV" >/dev/null 2>&1 || true
+    ATTACH_DEV=""
+  fi
+  rm -rf "$DMG_WORK"
+}
+trap cleanup_dmg_work EXIT
+
+mkdir -p "$DMG_MOUNT"
+APP_SIZE_MB="$(du -sm "$APP_BUNDLE" | awk '{ print $1 }')"
+DMG_SIZE_MB=$(( APP_SIZE_MB + 64 ))
+if [[ "$DMG_SIZE_MB" -lt 64 ]]; then
+  DMG_SIZE_MB=64
+fi
+
+CREATED_RW="false"
+for attempt in 1 2 3 4 5; do
+  rm -f "$RW_DMG"
+  if hdiutil create \
+    -volname "Broom" \
+    -size "${DMG_SIZE_MB}m" \
+    -fs HFS+ \
+    -type UDIF \
+    -ov \
+    "$RW_DMG" >/dev/null; then
+    CREATED_RW="true"
+    break
+  fi
+  echo "hdiutil create (UDRW) attempt ${attempt} failed; retrying..." >&2
+  sleep $(( attempt * 2 ))
+done
+if [[ "$CREATED_RW" != "true" ]]; then
+  echo "Failed to create temporary read-write DMG after 5 attempts" >&2
+  exit 1
+fi
+
+ATTACH_OUT="$(hdiutil attach \
+  -readwrite \
+  -noverify \
+  -noautoopen \
+  -nobrowse \
+  -mountpoint "$DMG_MOUNT" \
+  "$RW_DMG")"
+ATTACH_DEV="$(printf '%s\n' "$ATTACH_OUT" | awk '$1 ~ /^\/dev\/disk/ { print $1; exit }')"
+if [[ -z "$ATTACH_DEV" ]]; then
+  echo "Failed to determine attached disk device from hdiutil attach output:" >&2
+  printf '%s\n' "$ATTACH_OUT" >&2
+  exit 1
+fi
+
+touch "$DMG_MOUNT/.metadata_never_index"
+mdutil -i off "$DMG_MOUNT" >/dev/null 2>&1 || true
+ditto "$APP_BUNDLE" "$DMG_MOUNT/Broom.app"
+ln -s /Applications "$DMG_MOUNT/Applications"
+sync
+
+DETACHED="false"
+for attempt in 1 2 3 4 5; do
+  sync
+  if [[ "$attempt" -le 3 ]]; then
+    if hdiutil detach "$ATTACH_DEV" >/dev/null 2>&1; then
+      DETACHED="true"
+      break
+    fi
+  else
+    if hdiutil detach -force "$ATTACH_DEV" >/dev/null 2>&1; then
+      DETACHED="true"
+      break
+    fi
+  fi
+  sleep "$attempt"
+done
+if [[ "$DETACHED" != "true" ]]; then
+  echo "Failed to detach temporary DMG device ${ATTACH_DEV}" >&2
+  exit 1
+fi
+ATTACH_DEV=""
+
+CONVERTED_DMG="false"
+for attempt in 1 2 3 4 5; do
+  rm -f "$DMG_PATH"
+  if hdiutil convert "$RW_DMG" \
+    -format UDZO \
+    -imagekey zlib-level=9 \
+    -ov \
+    -o "$DMG_PATH" >/dev/null; then
+    CONVERTED_DMG="true"
+    break
+  fi
+  echo "hdiutil convert attempt ${attempt} failed; retrying..." >&2
+  sleep $(( attempt * 2 ))
+done
+if [[ "$CONVERTED_DMG" != "true" ]]; then
+  echo "Failed to convert temporary DMG to ${DMG_NAME} after 5 attempts" >&2
+  exit 1
+fi
 
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   echo "==> Signing ${DMG_NAME}..."
