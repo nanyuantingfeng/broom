@@ -7,16 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-13
+
 ### Added
-- GitHub Actions CI (`.github/workflows/ci.yml`) and universal macOS Release workflow (`.github/workflows/release.yml`) with optional Apple Developer ID signing/notarization and automated publishing to `nanyuantingfeng/homebrew-tap`.
-- Release packaging and Homebrew template scripts (`scripts/package-release.sh`, `scripts/render-homebrew.sh`, `packaging/homebrew/Casks/broom.rb.tmpl`, `packaging/homebrew/Formula/broom.rb.tmpl`).
-- Open-source repository documentation: MIT `LICENSE`, `CONTRIBUTING.md`, `CONTRIBUTING.zh-CN.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`, and GitHub issue/PR templates.
-- Live runtime language switching in **Settings → Language** that updates the engine, menus, menu bar, and open windows immediately without relaunching.
+- **macOS Liquid Glass UI redesign** using pure GPUI `WindowBackgroundAppearance::Blurred` with a transparent `gpui_base::Root` surface, Glass-in-Glass cards (`card_surface` + `recessed_well`), macOS native SF Pro tabular numerals (`tnum`), native segmented controls, and automatic Reduce Transparency fallback.
+- **Live Window Opacity slider** (`5%–100%`, default `88%`) in **Settings → General** with a perceptual curve (`t^1.35`), instant whole-window preview, reset action, and `NSUserDefaults` persistence.
+- **macOS Menu Bar template icon** (`assets/tray-icon.png`) replacing the free-space text readout in the menu bar while keeping free space and quick actions inside the dropdown menu.
 
 ### Changed
-- Reset workspace and macOS app bundle version to `0.0.1`.
-- Moved app icon source to `assets/icon.png`, updated `scripts/bundle.sh`, removed the legacy `docs/` directory, and consolidated accurate documentation into `README.md` and `README.zh-CN.md`.
-- Updated all repository links, badges, and issue/release references to `nanyuantingfeng/broom`.
+- Default main window width now opens at the resizable minimum width (`960×790`).
+- Nothing is preselected automatically on initial scan or demo launch; users explicitly pick items or click **Safe Only** in category toolbars.
+- Separated the titlebar **Rescan** button into its own standalone glass pill to the left of the Appearance / Settings capsule.
+
+### Fixed
+- Registered `cmd-q` keybinding and global `App::on_action` handlers (`Quit`, `Rescan`, `OpenSettings`, `CheckForUpdates`, `DismissOverlay`) so `⌘Q` and shortcuts work reliably regardless of focus state.
+- Fixed subtitle text wrapping next to the **Clean Up** button in **Overview** at minimum window width (`960px`).
+- Fixed macOS 15 `hdiutil: create failed - Resource busy` race during DMG release packaging (`scripts/package-release.sh`).
 
 ## [0.0.1] - 2026-12-10
 

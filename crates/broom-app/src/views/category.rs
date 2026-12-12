@@ -18,8 +18,9 @@ use disk_core::reclaim::Executor;
 
 use crate::app_model::{AppModel, Phase, kind_color};
 use crate::views::components::{
-    amount, big_number_bytes, glass_border_color, glass_toolbar_bg, icon_px, selected_items_list,
-    tier_badge,
+    amount, big_number_bytes, card_surface, glass_batch_bar_bg, glass_border_color,
+    glass_bottom_bar_bg, glass_hairline_color, glass_row_hover_bg, icon_px, recessed_well,
+    selected_items_list, tabular_div, tier_badge,
 };
 use crate::views::thumbnail::{app_icon_tile, file_thumbnail, large_file_icon};
 
@@ -437,11 +438,7 @@ impl CategoryView {
             .py(px(6.))
             .mb(px(8.))
             .rounded(px(10.))
-            .bg(if dark {
-                rgb(0x252935).opacity(0.55)
-            } else {
-                rgb(0xffffff).opacity(0.62)
-            })
+            .bg(glass_batch_bar_bg(cx))
             .border_1()
             .border_color(glass_border_color(cx))
             .child(
@@ -684,8 +681,14 @@ impl CategoryView {
                         div()
                             .size(px(26.))
                             .flex_shrink_0()
-                            .rounded(px(6.))
-                            .bg(cx.theme().muted)
+                            .rounded(px(7.))
+                            .bg(if cx.theme().mode.is_dark() {
+                                white().opacity(0.08)
+                            } else {
+                                black().opacity(0.05)
+                            })
+                            .border_1()
+                            .border_color(glass_hairline_color(cx))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -715,17 +718,18 @@ impl CategoryView {
 
         let reveal_path = t.path.clone().filter(|_| !demo);
         let id_expand = t.id.clone();
+        let row_hover = glass_row_hover_bg(cx);
 
         let header_row = div()
             .id(ElementId::Name(format!("thing-{}", t.id).into()))
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(6.))
+            .px(px(10.))
             .py(px(10.))
             .rounded(px(10.))
             .cursor_pointer()
-            .hover(|d| d.bg(cx.theme().muted.opacity(0.5)))
+            .hover(move |d| d.bg(row_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_expand(&id_expand, cx)))
             .child(icon_px(
                 if expanded {
@@ -795,7 +799,7 @@ impl CategoryView {
                         .justify_center()
                         .flex_shrink_0()
                         .opacity(0.55)
-                        .hover(|d| d.opacity(1.0).bg(cx.theme().accent))
+                        .hover(move |d| d.opacity(1.0).bg(row_hover))
                         .child(icon_px(
                             IconName::FolderOpen,
                             px(14.),
@@ -815,7 +819,7 @@ impl CategoryView {
                     .flex_shrink_0()
                     .min_w(px(76.))
                     .child(
-                        div()
+                        tabular_div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
@@ -831,7 +835,7 @@ impl CategoryView {
                             && t.bytes != reclaim,
                         |d| {
                             d.child(
-                                div()
+                                tabular_div()
                                     .text_size(px(11.))
                                     .text_color(cx.theme().muted_foreground)
                                     .child(l(
@@ -873,7 +877,7 @@ impl CategoryView {
             .flex_col()
             .pb(if expanded { px(6.) } else { px(0.) })
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.65))
+            .border_color(glass_hairline_color(cx))
             .children(children)
             .into_any_element()
     }
@@ -988,6 +992,7 @@ impl CategoryView {
 
         let toggle_item = item.clone();
         let reveal_path = item.path.clone().filter(|_| !demo);
+        let item_hover = glass_row_hover_bg(cx);
 
         div()
             .id(ElementId::Name(format!("item-{}", item.id).into()))
@@ -995,12 +1000,12 @@ impl CategoryView {
             .items_start()
             .gap(px(10.))
             .pl(px(52.))
-            .pr(px(6.))
+            .pr(px(10.))
             .py(px(7.))
             .rounded(px(8.))
             .when(!is_guide, |d| {
                 d.cursor_pointer()
-                    .hover(|d| d.bg(cx.theme().muted.opacity(0.45)))
+                    .hover(move |d| d.bg(item_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| m.toggle(&toggle_item, cx));
                     }))
@@ -1102,7 +1107,7 @@ impl CategoryView {
                         .justify_center()
                         .flex_shrink_0()
                         .opacity(0.45)
-                        .hover(|d| d.opacity(1.0).bg(cx.theme().accent))
+                        .hover(move |d| d.opacity(1.0).bg(item_hover))
                         .child(icon_px(
                             IconName::FolderOpen,
                             px(13.),
@@ -1115,7 +1120,7 @@ impl CategoryView {
                 )
             })
             .child(
-                div()
+                tabular_div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .flex_shrink_0()
@@ -1246,10 +1251,28 @@ impl Render for CategoryView {
                     .into_any_element(),
             );
         } else {
-            rows.push(self.batch_bar(&things, &selection, cx));
-            for t in &things {
-                rows.push(self.thing_row(t, &selection, demo, helper_state, cx));
-            }
+            let thing_rows: Vec<AnyElement> = things
+                .iter()
+                .map(|t| self.thing_row(t, &selection, demo, helper_state, cx))
+                .collect();
+            rows.push(
+                card_surface(cx)
+                    .rounded(px(16.))
+                    .p(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(self.batch_bar(&things, &selection, cx))
+                    .child(
+                        recessed_well(cx)
+                            .px(px(6.))
+                            .py(px(4.))
+                            .flex()
+                            .flex_col()
+                            .children(thing_rows),
+                    )
+                    .into_any_element(),
+            );
         }
 
         let sel_count = plan.items.len();
@@ -1285,7 +1308,7 @@ impl Render for CategoryView {
                     div()
                         .border_t_1()
                         .border_color(glass_border_color(cx))
-                        .bg(glass_toolbar_bg(cx))
+                        .bg(glass_bottom_bar_bg(cx))
                         .px(px(28.))
                         .py(px(12.))
                         .child(
@@ -1372,7 +1395,7 @@ impl Render for CategoryView {
                         .py(px(12.))
                         .border_t_1()
                         .border_color(glass_border_color(cx))
-                        .bg(glass_toolbar_bg(cx))
+                        .bg(glass_bottom_bar_bg(cx))
                         .child(
                             div()
                                 .id("sel-summary-toggle")
@@ -1412,7 +1435,7 @@ impl Render for CategoryView {
                                         }),
                                 )
                                 .child(
-                                    div()
+                                    tabular_div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(l(

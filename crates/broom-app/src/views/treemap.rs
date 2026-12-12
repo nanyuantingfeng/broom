@@ -15,7 +15,10 @@ use disk_core::tree::{NodeID, ScanTree};
 
 use crate::app_model::AppModel;
 use crate::external_disk::ExternalDisk;
-use crate::views::components::{glass_modal_surface, icon_px};
+use crate::views::components::{
+    glass_border_color, glass_modal_surface, glass_row_hover_bg, icon_px, recessed_well,
+    tabular_div,
+};
 
 /// Curated 16-color modern desktop mosaic palette: balanced saturation and luminance so adjacent
 /// treemap tiles pop cleanly without clashing in either light or dark mode.
@@ -752,7 +755,7 @@ impl Render for TreemapView {
                                         .child(r.name.clone()),
                                 )
                                 .child(
-                                    div()
+                                    tabular_div()
                                         .text_size(px(11.))
                                         .line_height(px(14.))
                                         .font_weight(FontWeight::MEDIUM)
@@ -786,7 +789,7 @@ impl Render for TreemapView {
                                         .child(r.name.clone()),
                                 )
                                 .child(
-                                    div()
+                                    tabular_div()
                                         .text_size(px(10.5))
                                         .line_height(px(14.))
                                         .text_color(size_color)
@@ -846,6 +849,7 @@ impl Render for TreemapView {
                         } else {
                             crumb
                         };
+                        let crumb_hover = glass_row_hover_bg(cx);
                         out.push(
                             div()
                                 .id(ElementId::Name(format!("crumb-{i}").into()))
@@ -864,7 +868,7 @@ impl Render for TreemapView {
                                 } else {
                                     cx.theme().muted_foreground
                                 })
-                                .hover(|d| d.bg(cx.theme().muted))
+                                .hover(move |d| d.bg(crumb_hover))
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.stack_paths.truncate(i + 1);
@@ -888,11 +892,12 @@ impl Render for TreemapView {
             )
             // Responsive treemap area + floating preview card.
             .child(
-                div()
+                recessed_well(cx)
                     .id("treemap-canvas-host")
                     .flex_1()
                     .min_h_0()
                     .mx(px(16.))
+                    .mb(px(10.))
                     .relative()
                     .overflow_hidden()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -927,7 +932,7 @@ impl Render for TreemapView {
                     .px(px(20.))
                     .py(px(10.))
                     .border_t_1()
-                    .border_color(cx.theme().border.opacity(0.6))
+                    .border_color(glass_border_color(cx))
                     .when_some(hovered.as_ref(), |d, h| {
                         d.child(
                             div()
@@ -952,7 +957,7 @@ impl Render for TreemapView {
                                 .child(tilde(&tree.path(h.id))),
                         )
                         .child(
-                            div()
+                            tabular_div()
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(cx.theme().foreground)

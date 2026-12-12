@@ -16,6 +16,11 @@ fn mtm() -> MainThreadMarker {
     unsafe { MainThreadMarker::new_unchecked() }
 }
 
+/// Whether the user has turned on macOS System Settings -> Accessibility -> Reduce Transparency.
+pub fn reduce_transparency() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+}
+
 pub fn is_active() -> bool {
     NSApplication::sharedApplication(mtm()).isActive()
 }

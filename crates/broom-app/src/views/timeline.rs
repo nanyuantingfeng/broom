@@ -14,7 +14,10 @@ use disk_core::model::ThingKind;
 use disk_core::report_store::{DayDetail, DayPoint, ThingChange};
 
 use crate::app_model::{AppModel, kind_color};
-use crate::views::components::{card_surface, icon_px};
+use crate::views::components::{
+    card_surface, glass_hairline_color, glass_row_hover_bg, icon_px, meta_pill, module_header,
+    mono_div, recessed_well, tabular_div,
+};
 
 const STACKED_KINDS: [ThingKind; 5] = [
     ThingKind::Project,
@@ -64,7 +67,7 @@ impl TimelineView {
         let max_gb = day_totals.iter().copied().max().unwrap_or(1) as f64 / 1e9;
         let ceil_gb = nice_ceiling_gb(max_gb);
         let chart_h = 220.0_f32;
-        let grid_color = cx.theme().border.opacity(0.65);
+        let grid_color = glass_hairline_color(cx);
 
         let columns: Vec<AnyElement> = days
             .iter()
@@ -135,7 +138,7 @@ impl TimelineView {
                             ),
                     )
                     .child(
-                        div()
+                        mono_div(cx)
                             .text_size(px(10.5))
                             .font_weight(if is_selected && days.len() > 1 {
                                 FontWeight::SEMIBOLD
@@ -178,7 +181,7 @@ impl TimelineView {
             .items_end()
             .children(y_ticks.iter().map(|&f| {
                 let val = (ceil_gb * f).round() as u64;
-                div()
+                mono_div(cx)
                     .text_size(px(10.5))
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("{val}"))
@@ -207,52 +210,48 @@ impl TimelineView {
             }));
 
         card_surface(cx)
-            .rounded(px(16.))
-            .p(px(20.))
+            .rounded(px(18.))
+            .p(px(18.))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(12.))
+            .child(module_header(
+                IconName::TrendingUp,
+                rgb(0x0a84ff),
+                l("每日空间构成", "Daily Disk Breakdown"),
+                Some(l(
+                    "点任意一天查看下方变化明细",
+                    "Click any day to inspect changes below",
+                )),
+                Some(meta_pill("GB".to_string(), cx).into_any_element()),
+                cx,
+            ))
             .child(
-                div()
+                recessed_well(cx)
+                    .p(px(16.))
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
+                    .gap(px(12.))
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(l(
-                                "点任意一天查看下方变化明细",
-                                "Click any day to inspect changes below",
-                            )),
+                            .flex()
+                            .items_start()
+                            .gap(px(8.))
+                            .child(
+                                div().flex_1().relative().child(grid_overlay).child(
+                                    div()
+                                        .relative()
+                                        .flex()
+                                        .items_end()
+                                        .gap(px(8.))
+                                        .px(px(6.))
+                                        .children(columns),
+                                ),
+                            )
+                            .child(y_axis),
                     )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().muted_foreground)
-                            .child("GB"),
-                    ),
+                    .child(legend),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(
-                        div().flex_1().relative().child(grid_overlay).child(
-                            div()
-                                .relative()
-                                .flex()
-                                .items_end()
-                                .gap(px(8.))
-                                .px(px(6.))
-                                .children(columns),
-                        ),
-                    )
-                    .child(y_axis),
-            )
-            .child(legend)
             .into_any_element()
     }
 
@@ -276,9 +275,13 @@ impl TimelineView {
         let ceil_gb = nice_ceiling_gb(max_gb);
         let chart_h = 140.0_f32;
         let line_color: Hsla = rgb(0x30d158).into();
-        let area_color: Hsla = rgb(0x30d158).opacity(0.11).into();
-        let grid_color: Hsla = cx.theme().border.opacity(0.65);
-        let dot_bg: Hsla = cx.theme().background;
+        let area_color: Hsla = rgb(0x30d158).opacity(0.14).into();
+        let grid_color: Hsla = glass_hairline_color(cx);
+        let dot_bg: Hsla = if cx.theme().mode.is_dark() {
+            rgb(0x0c0e15).into()
+        } else {
+            rgb(0xffffff).into()
+        };
 
         let pts_paint = points.clone();
         let chart_canvas = canvas(
@@ -376,7 +379,7 @@ impl TimelineView {
             .items_end()
             .children(y_ticks.iter().map(|&f| {
                 let val = (ceil_gb * f).round() as u64;
-                div()
+                mono_div(cx)
                     .text_size(px(10.5))
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("{val}"))
@@ -390,7 +393,7 @@ impl TimelineView {
             .px(px(6.))
             .children(points.iter().map(|(d, _, sel)| {
                 let short = if d.len() >= 10 { &d[5..10] } else { d.as_str() };
-                div()
+                mono_div(cx)
                     .text_size(px(10.5))
                     .font_weight(if *sel {
                         FontWeight::SEMIBOLD
@@ -407,33 +410,22 @@ impl TimelineView {
             }));
 
         card_surface(cx)
-            .rounded(px(16.))
-            .p(px(20.))
+            .rounded(px(18.))
+            .p(px(18.))
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(12.))
+            .child(module_header(
+                IconName::HardDrive,
+                rgb(0x30d158),
+                l("可用空间趋势", "Free Space Trend"),
+                None,
+                Some(meta_pill("GB".to_string(), cx).into_any_element()),
+                cx,
+            ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().foreground)
-                            .child(l("可用空间", "Free space")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().muted_foreground)
-                            .child("GB"),
-                    ),
-            )
-            .child(
-                div()
+                recessed_well(cx)
+                    .p(px(16.))
                     .flex()
                     .items_start()
                     .gap(px(8.))
@@ -487,6 +479,7 @@ impl TimelineView {
             let total_bytes: u64 = items.iter().filter_map(|c| c.bytes).sum();
             let total_change: i64 = items.iter().map(|c| c.change()).sum();
 
+            let row_hover = glass_row_hover_bg(cx);
             let mut section_rows: Vec<AnyElement> = vec![
                 div()
                     .id(ElementId::Name(format!("tl-grp-{kind:?}").into()))
@@ -494,10 +487,10 @@ impl TimelineView {
                     .items_center()
                     .gap(px(10.))
                     .py(px(10.))
-                    .px(px(6.))
+                    .px(px(8.))
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .hover(|d| d.bg(cx.theme().muted.opacity(0.5)))
+                    .hover(move |d| d.bg(row_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.folded.contains(&kind) {
                             this.folded.remove(&kind);
@@ -524,8 +517,8 @@ impl TimelineView {
                             .child(kind.title()),
                     )
                     .child(
-                        div()
-                            .text_xs()
+                        mono_div(cx)
+                            .text_size(px(11.))
                             .text_color(cx.theme().muted_foreground)
                             .child(items.len().to_string()),
                     )
@@ -600,39 +593,36 @@ impl TimelineView {
                     .flex_col()
                     .pb(if open { px(8.) } else { px(0.) })
                     .border_b_1()
-                    .border_color(cx.theme().border.opacity(0.6))
+                    .border_color(glass_hairline_color(cx))
                     .children(section_rows)
                     .into_any_element(),
             );
         }
 
-        div()
+        card_surface(cx)
+            .rounded(px(18.))
+            .p(px(18.))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(12.))
+            .child(module_header(
+                IconName::Layers,
+                rgb(0x5e5ce6),
+                l(
+                    &format!("{} 的明细", detail.day),
+                    &format!("{}, thing by thing", detail.day),
+                ),
+                Some(subtitle),
+                Some(meta_pill(detail.day.clone(), cx).into_any_element()),
+                cx,
+            ))
             .child(
-                div()
+                recessed_well(cx)
+                    .p(px(10.))
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().foreground)
-                            .child(l(
-                                &format!("{} 的明细", detail.day),
-                                &format!("{}, thing by thing", detail.day),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(subtitle),
-                    ),
+                    .children(groups),
             )
-            .child(div().flex().flex_col().children(groups))
             .into_any_element()
     }
 }
@@ -675,8 +665,8 @@ fn numbers_cols(
         .gap(px(14.))
         .flex_shrink_0()
         .child(
-            div()
-                .w(px(86.))
+            tabular_div()
+                .w(px(90.))
                 .text_right()
                 .text_sm()
                 .font_weight(weight)
@@ -689,8 +679,8 @@ fn numbers_cols(
         )
         .when(has_prev, |d| {
             d.child(
-                div()
-                    .w(px(86.))
+                tabular_div()
+                    .w(px(90.))
                     .text_right()
                     .text_sm()
                     .font_weight(weight)

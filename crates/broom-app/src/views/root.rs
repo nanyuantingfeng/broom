@@ -23,7 +23,7 @@ use crate::views::clean_run::CleanRunView;
 use crate::views::clean_sheet::clean_sheet;
 use crate::views::components::{
     glass_border_color, glass_canvas_bg, glass_modal_surface, glass_sidebar_bg, glass_toolbar_bg,
-    icon_px, section_icon, status_pill,
+    icon_px, section_icon, status_pill, tabular_div,
 };
 use crate::views::external_disk_view::ExternalDiskView;
 use crate::views::overview::OverviewView;
@@ -40,6 +40,7 @@ pub struct RootView {
     pub hidden: bool,
     sidebar_collapsed: bool,
     should_move_window: bool,
+    last_reduced_transparency: Option<bool>,
 
     // Persistent child views so local UI state (scroll, search, expanded rows, treemap stack) survives re-renders.
     overview: Entity<OverviewView>,
@@ -80,6 +81,7 @@ impl RootView {
             hidden,
             sidebar_collapsed: false,
             should_move_window: false,
+            last_reduced_transparency: None,
             overview,
             categories: HashMap::new(),
             treemap: None,
@@ -305,7 +307,7 @@ impl RootView {
             })
             .when(!row.busy && row.number.is_some(), |d| {
                 d.child(
-                    div()
+                    tabular_div()
                         .text_size(px(11.5))
                         .text_color(number_color)
                         .flex_shrink_0()
@@ -587,76 +589,96 @@ impl RootView {
                         )
                     }),
             )
-            .child(
+            .child({
+                let pill_bg = if is_dark {
+                    white().opacity(0.07)
+                } else {
+                    white().opacity(0.56)
+                };
+                let pill_border = if is_dark {
+                    white().opacity(0.13)
+                } else {
+                    black().opacity(0.07)
+                };
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
-                    .px(px(4.))
-                    .py(px(3.))
-                    .rounded_full()
-                    .bg(if is_dark {
-                        white().opacity(0.07)
-                    } else {
-                        white().opacity(0.56)
-                    })
-                    .border_1()
-                    .border_color(if is_dark {
-                        white().opacity(0.13)
-                    } else {
-                        black().opacity(0.07)
-                    })
-                    .shadow_xs()
+                    .gap(px(8.))
                     .child(
-                        Button::new("toggle-theme")
-                            .ghost()
-                            .small()
-                            .rounded(px(999.))
-                            .icon(if is_dark {
-                                IconName::Sun
-                            } else {
-                                IconName::Moon
-                            })
-                            .tooltip(if is_dark {
-                                l("切换到浅色外观", "Switch to Light Mode")
-                            } else {
-                                l("切换到深色外观", "Switch to Dark Mode")
-                            })
-                            .on_click(move |_, _, cx| {
-                                let next = if is_dark {
-                                    Appearance::Light
-                                } else {
-                                    Appearance::Dark
-                                };
-                                next.save();
-                                Appearance::apply(next, cx);
-                            }),
+                        div()
+                            .flex()
+                            .items_center()
+                            .px(px(4.))
+                            .py(px(3.))
+                            .rounded_full()
+                            .bg(pill_bg)
+                            .border_1()
+                            .border_color(pill_border)
+                            .shadow_xs()
+                            .child(
+                                Button::new("toolbar-rescan")
+                                    .ghost()
+                                    .small()
+                                    .rounded(px(999.))
+                                    .icon(IconName::RotateCw)
+                                    .disabled(busy || is_demo)
+                                    .tooltip(l("重新扫描 (⌘R)", "Rescan (⌘R)"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.model.update(cx, |m, cx| m.rescan_current(cx));
+                                    })),
+                            ),
                     )
                     .child(
-                        Button::new("toolbar-rescan")
-                            .ghost()
-                            .small()
-                            .rounded(px(999.))
-                            .icon(IconName::RotateCw)
-                            .disabled(busy || is_demo)
-                            .tooltip(l("重新扫描 (⌘R)", "Rescan (⌘R)"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model.update(cx, |m, cx| m.rescan_current(cx));
-                            })),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .px(px(4.))
+                            .py(px(3.))
+                            .rounded_full()
+                            .bg(pill_bg)
+                            .border_1()
+                            .border_color(pill_border)
+                            .shadow_xs()
+                            .child(
+                                Button::new("toggle-theme")
+                                    .ghost()
+                                    .small()
+                                    .rounded(px(999.))
+                                    .icon(if is_dark {
+                                        IconName::Sun
+                                    } else {
+                                        IconName::Moon
+                                    })
+                                    .tooltip(if is_dark {
+                                        l("切换到浅色外观", "Switch to Light Mode")
+                                    } else {
+                                        l("切换到深色外观", "Switch to Dark Mode")
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        let next = if is_dark {
+                                            Appearance::Light
+                                        } else {
+                                            Appearance::Dark
+                                        };
+                                        next.save();
+                                        Appearance::apply(next, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("toolbar-settings")
+                                    .when(*active == Page::Settings, |b| b.primary())
+                                    .when(*active != Page::Settings, |b| b.ghost())
+                                    .small()
+                                    .rounded(px(999.))
+                                    .icon(IconName::Settings)
+                                    .tooltip(l("设置 (⌘,)", "Settings (⌘,)"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.model.update(cx, |m, cx| m.toggle_settings(cx));
+                                    })),
+                            ),
                     )
-                    .child(
-                        Button::new("toolbar-settings")
-                            .when(*active == Page::Settings, |b| b.primary())
-                            .when(*active != Page::Settings, |b| b.ghost())
-                            .small()
-                            .rounded(px(999.))
-                            .icon(IconName::Settings)
-                            .tooltip(l("设置 (⌘,)", "Settings (⌘,)"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.model.update(cx, |m, cx| m.toggle_settings(cx));
-                            })),
-                    ),
-            )
+            })
             .into_any_element()
     }
 
@@ -873,15 +895,32 @@ impl Render for RootView {
         let sidebar = (!self.sidebar_collapsed).then(|| self.render_sidebar(&page, cx));
         let toolbar = self.render_toolbar(&page, cx);
         let dark = cx.theme().mode.is_dark();
+        let solid_window = crate::platform::reduce_transparency()
+            || crate::preferences::WindowOpacity::current_pct()
+                >= crate::preferences::WindowOpacity::MAX_PCT;
+        if self.last_reduced_transparency != Some(solid_window) {
+            self.last_reduced_transparency = Some(solid_window);
+            window.set_background_appearance(if solid_window {
+                WindowBackgroundAppearance::Opaque
+            } else {
+                WindowBackgroundAppearance::Blurred
+            });
+        }
         let modal_scrim = if dark {
-            black().opacity(0.46)
+            black().opacity(0.48)
         } else {
             black().opacity(0.26)
         };
         let clean_run_bg = if dark {
-            rgb(0x14161c).opacity(0.86)
+            if solid_window {
+                rgb(0x13151b).into()
+            } else {
+                Hsla::from(rgb(0x0c0e14).opacity(0.91))
+            }
+        } else if solid_window {
+            rgb(0xfafbfd).into()
         } else {
-            rgb(0xfafbfd).opacity(0.86)
+            Hsla::from(rgb(0xfafbfd).opacity(0.91))
         };
 
         div()
@@ -891,29 +930,6 @@ impl Render for RootView {
             .bg(transparent_black())
             .text_color(cx.theme().foreground)
             .key_context("Root")
-            .on_action(cx.listener(|this, _: &crate::Rescan, _w, cx| {
-                this.model.update(cx, |m, cx| m.rescan_current(cx));
-            }))
-            .on_action(cx.listener(|this, _: &crate::OpenSettings, _w, cx| {
-                this.model.update(cx, |m, cx| m.open_settings(cx));
-            }))
-            .on_action(cx.listener(|this, _: &crate::DismissOverlay, _w, cx| {
-                this.model.update(cx, |m, cx| {
-                    if m.alert.is_some() {
-                        m.answer_alert(0, cx);
-                    } else if m.confirming {
-                        m.close_confirm(cx);
-                    } else if m.page == Page::Settings {
-                        m.close_settings(cx);
-                    }
-                });
-            }))
-            .on_action(cx.listener(|this, _: &crate::CheckForUpdates, _w, cx| {
-                this.updater.update(cx, |u, cx| u.check(true, cx));
-            }))
-            .on_action(cx.listener(|_this, _: &crate::Quit, _w, cx| {
-                crate::quit_app(cx);
-            }))
             .when_some(sidebar, |d, s| d.child(s))
             .child(
                 div()

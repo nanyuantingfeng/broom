@@ -1,6 +1,6 @@
-//! The menu bar item: shows free space in the macOS menu bar, handles instant "Open Main Window"
-//! and "Quit Broom" actions via an unbounded async channel, and rebuilds its menu only when
-//! free space, scan phase, findings revision, or available update actually changes.
+//! The menu bar item: shows the Broom template icon in the macOS menu bar, handles instant
+//! "Open Main Window" and "Quit Broom" actions via an unbounded async channel, and rebuilds its
+//! dropdown menu only when free space, scan phase, findings revision, or available update changes.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -8,12 +8,23 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::*;
-use objc2::define_class;
 use objc2::rc::Retained;
-use objc2_foundation::NSObject;
+use objc2::{AnyThread as _, define_class};
+use objc2_app_kit::{NSImage, NSSquareStatusItemLength};
+use objc2_foundation::{NSData, NSObject, NSSize, NSString};
 
 use crate::app_model::{AppModel, Phase};
 use crate::updater::Updater;
+
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../assets/tray-icon.png");
+
+fn build_tray_icon() -> Option<Retained<NSImage>> {
+    let data = NSData::with_bytes(TRAY_ICON_PNG);
+    let image = NSImage::initWithData(NSImage::alloc(), &data)?;
+    image.setSize(NSSize::new(18.0, 18.0));
+    image.setTemplate(true);
+    Some(image)
+}
 
 #[derive(Clone, Copy, Debug)]
 enum MenuAction {
@@ -39,14 +50,21 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
     // SAFETY: AppKit status items live on the main thread, which GPUI runs on.
     unsafe {
         let mtm = objc2::MainThreadMarker::new_unchecked();
-        let item = objc2_app_kit::NSStatusBar::systemStatusBar().statusItemWithLength(72.);
+        let item = objc2_app_kit::NSStatusBar::systemStatusBar()
+            .statusItemWithLength(NSSquareStatusItemLength);
         let menu = objc2_app_kit::NSMenu::new(mtm);
         item.setMenu(Some(&menu));
+        if let Some(button) = item.button(mtm) {
+            button.setTitle(&NSString::from_str(""));
+            if let Some(icon) = build_tray_icon() {
+                button.setImage(Some(&icon));
+            }
+            button.setToolTip(Some(&NSString::from_str("Broom")));
+        }
 
         let rebuild_from_model = |model: &Entity<AppModel>,
                                   updater: &Entity<Updater>,
                                   menu: &Retained<objc2_app_kit::NSMenu>,
-                                  item: &Retained<objc2_app_kit::NSStatusItem>,
                                   cx: &mut AsyncApp| {
             let mtm = objc2::MainThreadMarker::new_unchecked();
             let (free, phase, release) = model.update(cx, |m, cx| {
@@ -58,16 +76,11 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
             });
             let top = model.update(cx, |m, _| top_items(m));
             objc2::rc::autoreleasepool(|_| {
-                if let Some(button) = item.button(mtm) {
-                    button.setTitle(&objc2_foundation::NSString::from_str(
-                        &disk_core::fmt::bytes(free),
-                    ));
-                }
                 rebuild_menu(menu, mtm, free, &top, &phase, release.as_deref());
             });
         };
 
-        // Populate initial button title & menu right away so tray actions work immediately on launch.
+        // Populate initial dropdown menu right away so tray actions work immediately on launch.
         let (init_free, init_phase, init_release) = {
             let m = model.read(cx);
             (
@@ -77,11 +90,6 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
             )
         };
         objc2::rc::autoreleasepool(|_| {
-            if let Some(button) = item.button(mtm) {
-                button.setTitle(&objc2_foundation::NSString::from_str(
-                    &disk_core::fmt::bytes(init_free),
-                ));
-            }
             rebuild_menu(
                 &menu,
                 mtm,
@@ -92,12 +100,14 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
             );
         });
 
-        let item_ev = item.clone();
+        // Keep the status item alive for the lifetime of the app.
+        let _keep_item = item.clone();
         let menu_ev = menu.clone();
         let model_ev = model.clone();
         let updater_ev = updater.clone();
         // Event-driven listener: responds immediately when user clicks a tray action or switches language.
         cx.spawn(async move |cx| {
+            let _item = _keep_item;
             while let Some(action) = rx.next().await {
                 match action {
                     MenuAction::OpenMainWindow => {
@@ -107,7 +117,7 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
                         cx.update(crate::quit_app);
                     }
                     MenuAction::RefreshMenu => {
-                        rebuild_from_model(&model_ev, &updater_ev, &menu_ev, &item_ev, cx);
+                        rebuild_from_model(&model_ev, &updater_ev, &menu_ev, cx);
                     }
                 }
             }
@@ -115,6 +125,7 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
         .detach();
 
         let task = cx.spawn(async move |cx| {
+            let _item = item;
             let mut last_sig: Option<(u64, u64, Phase, Option<String>, bool)> = None;
             loop {
                 cx.background_executor().timer(Duration::from_secs(5)).await;
@@ -131,7 +142,7 @@ pub fn install(model: Entity<AppModel>, updater: Entity<Updater>, cx: &mut App) 
                     continue;
                 }
                 last_sig = Some(sig);
-                rebuild_from_model(&model, &updater, &menu, &item, cx);
+                rebuild_from_model(&model, &updater, &menu, cx);
             }
         });
         task.detach();

@@ -18,7 +18,7 @@ objc2.workspace = true
 objc2-service-management.workspace = true
 objc2-core-graphics.workspace = true
 objc2-foundation = { workspace = true, features = ["NSBundle", "NSUserDefaults", "NSDictionary", "NSArray", "NSData", "NSGeometry", "NSString", "NSObjCRuntime", "NSTask", "NSURL", "NSPathUtilities", "NSDate", "NSFileManager", "NSError", "NSRunLoop"] }
-objc2-app-kit = { workspace = true, features = ["NSAppearance", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSImage", "NSEvent", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSControl", "NSWindow"] }
+objc2-app-kit = { workspace = true, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSControl", "NSEvent", "NSImage", "NSMenu", "NSMenuItem", "NSRunningApplication", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { workspace = true, features = ["CFDate", "CFString", "CFDictionary", "CFArray", "CFNumber", "CFBase", "CFCalendar", "CFTimeZone", "CFRunLoop", "CFCGTypes"] }
 
 [lints]

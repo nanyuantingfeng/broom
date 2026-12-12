@@ -15,7 +15,9 @@ use gpui_kit::*;
 use disk_core::fmt::{bytes as fmt_bytes, l, tilde};
 
 use crate::app_model::{AppModel, CleanRun, Row, RowState};
-use crate::views::components::{big_number_bytes, card_surface, icon_px};
+use crate::views::components::{
+    big_number_bytes, card_surface, glass_hairline_color, icon_px, recessed_well, tabular_div,
+};
 
 pub struct CleanRunView {
     pub model: Entity<AppModel>,
@@ -243,22 +245,24 @@ impl Render for CleanRunView {
                             .mt(px(22.))
                             .max_w(px(600.))
                             .w_full()
-                            .rounded(px(14.))
-                            .overflow_hidden()
+                            .rounded(px(16.))
+                            .p(px(10.))
                             .child(
-                                div()
-                                    .max_h(px(290.))
-                                    .w_full()
-                                    .overflow_y_scrollbar()
-                                    .id("run-scroll")
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .flex()
-                                            .flex_col()
-                                            .py(px(4.))
-                                            .children(rows),
-                                    ),
+                                recessed_well(cx).overflow_hidden().child(
+                                    div()
+                                        .max_h(px(290.))
+                                        .w_full()
+                                        .overflow_y_scrollbar()
+                                        .id("run-scroll")
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .flex_col()
+                                                .py(px(4.))
+                                                .children(rows),
+                                        ),
+                                ),
                             ),
                     )
                     .child(
@@ -406,7 +410,7 @@ fn progress_ring(run: &CleanRun, cx: &App) -> impl IntoElement {
                 )
                 .child(big_number_bytes(run.freed(), px(36.), cx))
                 .child(
-                    div()
+                    tabular_div()
                         .text_size(px(11.))
                         .text_color(cx.theme().muted_foreground.opacity(0.8))
                         .child(l(
@@ -534,7 +538,7 @@ fn row_view(r: &Row, cx: &App) -> AnyElement {
         .px(px(16.))
         .py(px(9.))
         .border_b_1()
-        .border_color(cx.theme().border.opacity(0.45))
+        .border_color(glass_hairline_color(cx))
         .opacity(if dim { 0.5 } else { 1.0 })
         .child(
             div()
@@ -597,7 +601,7 @@ fn row_view(r: &Row, cx: &App) -> AnyElement {
                 }),
         )
         .child(
-            div()
+            tabular_div()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .flex_shrink_0()

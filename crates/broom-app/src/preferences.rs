@@ -1,6 +1,8 @@
 //! Light, dark, or whatever the system uses; the app's language; whether it keeps a Dock icon
 //! while it lives only in the menu bar.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, rgb};
 use objc2_app_kit::{NSAppearance, NSApplication};
@@ -108,6 +110,10 @@ pub fn apply_brand_tokens(cx: &mut App) {
         theme.tokens.button_primary = primary.into();
         theme.tokens.button_primary_hover = hover.into();
         theme.tokens.button_primary_active = active.into();
+        theme.colors.slider_bar = primary;
+        theme.colors.slider_thumb = fg;
+        theme.tokens.slider_bar = primary.into();
+        theme.tokens.slider_thumb = fg.into();
         if theme.mode.is_dark() {
             theme.colors.background = Hsla::from(rgb(0x16181e));
             theme.colors.sidebar = Hsla::from(rgb(0x1c1e26));
@@ -252,6 +258,76 @@ impl DockIcon {
     pub fn set_enabled(on: bool) {
         NSUserDefaults::standardUserDefaults()
             .setBool_forKey(on, &NSString::from_str(DOCK_ICON_KEY));
+    }
+}
+
+/// Persisted window glass opacity percentage (`5..=100`, default `88`).
+/// Lower values let more blurred desktop wallpaper shine through; `100` renders fully opaque.
+pub struct WindowOpacity;
+
+pub const WINDOW_OPACITY_KEY: &str = "windowOpacity";
+
+/// Sentinel meaning the in-memory atomic cache has not yet been seeded from `NSUserDefaults`.
+const OPACITY_UNINITIALIZED: u8 = 0;
+static CACHED_OPACITY_PCT: AtomicU8 = AtomicU8::new(OPACITY_UNINITIALIZED);
+
+impl WindowOpacity {
+    pub const MIN_PCT: u8 = 5;
+    pub const MAX_PCT: u8 = 100;
+    pub const DEFAULT_PCT: u8 = 88;
+
+    pub fn clamp_pct(pct: u8) -> u8 {
+        pct.clamp(Self::MIN_PCT, Self::MAX_PCT)
+    }
+
+    pub fn saved_pct() -> u8 {
+        let defaults = NSUserDefaults::standardUserDefaults();
+        let key = NSString::from_str(WINDOW_OPACITY_KEY);
+        if defaults.objectForKey(&key).is_none() {
+            return Self::DEFAULT_PCT;
+        }
+        let raw = defaults.integerForKey(&key);
+        Self::clamp_pct(raw.clamp(Self::MIN_PCT as isize, Self::MAX_PCT as isize) as u8)
+    }
+
+    /// Lock-free current opacity percentage for render paths.
+    pub fn current_pct() -> u8 {
+        let cached = CACHED_OPACITY_PCT.load(Ordering::Relaxed);
+        if cached != OPACITY_UNINITIALIZED {
+            return cached;
+        }
+        let loaded = Self::saved_pct();
+        CACHED_OPACITY_PCT.store(loaded, Ordering::Relaxed);
+        loaded
+    }
+
+    /// Perceptually balanced glass density factor (`~0.02..=1.0`) mapped from `current_pct()`.
+    /// Uses a mild power curve (`t^1.35`) so dragging across `5%..=100%` feels visually uniform
+    /// from crystal-clear glass to deep smoked glass to solid opaque.
+    pub fn optical() -> f32 {
+        let pct = Self::current_pct();
+        if pct >= Self::MAX_PCT {
+            return 1.0;
+        }
+        (f32::from(pct) / 100.0).powf(1.35)
+    }
+
+    /// Updates the in-memory value and refreshes all open windows immediately for smooth dragging.
+    pub fn set_live(pct: u8, cx: &mut App) {
+        let clamped = Self::clamp_pct(pct);
+        if CACHED_OPACITY_PCT.swap(clamped, Ordering::Relaxed) != clamped {
+            cx.refresh_windows();
+        }
+    }
+
+    /// Persists the chosen opacity percentage to `NSUserDefaults`.
+    pub fn save(pct: u8) {
+        let clamped = Self::clamp_pct(pct);
+        CACHED_OPACITY_PCT.store(clamped, Ordering::Relaxed);
+        NSUserDefaults::standardUserDefaults().setInteger_forKey(
+            isize::from(clamped),
+            &NSString::from_str(WINDOW_OPACITY_KEY),
+        );
     }
 }
 

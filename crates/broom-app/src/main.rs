@@ -88,15 +88,25 @@ struct AppHandles {
 
 impl Global for AppHandles {}
 
+fn desired_window_background() -> WindowBackgroundAppearance {
+    if platform::reduce_transparency()
+        || preferences::WindowOpacity::current_pct() >= preferences::WindowOpacity::MAX_PCT
+    {
+        WindowBackgroundAppearance::Opaque
+    } else {
+        WindowBackgroundAppearance::Blurred
+    }
+}
+
 fn main_window_options() -> WindowOptions {
     let mut options = gpui_kit::component::TitleBar::window_options();
-    options.window_background = WindowBackgroundAppearance::Blurred;
+    options.window_background = desired_window_background();
     options.window_bounds = Some(WindowBounds::Windowed(Bounds {
         origin: Point {
             x: px(120.),
             y: px(90.),
         },
-        size: size(px(1220.), px(790.)),
+        size: size(px(960.), px(790.)),
     }));
     options.window_min_size = Some(size(px(960.), px(640.)));
     options.titlebar = Some(TitlebarOptions {
@@ -114,8 +124,8 @@ fn spawn_main_window(
     cx: &mut App,
 ) {
     let options = main_window_options();
-    open_window(options, cx, move |window, cx| {
-        window.set_background_appearance(WindowBackgroundAppearance::Blurred);
+    cx.open_window(options, move |window, cx| {
+        window.set_background_appearance(desired_window_background());
         if preferences::Appearance::saved() == preferences::Appearance::System {
             gpui_kit::component::theme::Theme::sync_system_appearance(Some(window), cx);
             preferences::apply_brand_tokens(cx);
@@ -124,11 +134,14 @@ fn spawn_main_window(
             cx.activate(true);
             window.activate_window();
         }
-        cx.new(|cx| {
+        let view = cx.new(|cx| {
             cx.subscribe(&model, |_, _, _, cx| cx.notify()).detach();
             cx.subscribe(&updater, |_, _, _, cx| cx.notify()).detach();
             RootView::new(model, updater, hidden, cx)
-        })
+        });
+        // Override gpui-component RootPlugin's default opaque `tokens.background` fill so macOS
+        // `WindowBackgroundAppearance::Blurred` actually shines through our glass surfaces.
+        cx.new(|cx| gpui_kit::base::Root::new(view, window, cx).bg(transparent_black()))
     })
     .detach_and_log_err(cx);
 }
@@ -191,10 +204,47 @@ fn main() {
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         cx.bind_keys([
+            KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-r", Rescan, None),
             KeyBinding::new("cmd-,", OpenSettings, None),
             KeyBinding::new("escape", DismissOverlay, None),
         ]);
+        cx.on_action(|_: &Quit, cx| {
+            quit_app(cx);
+        });
+        cx.on_action(|_: &Rescan, cx| {
+            if let Some(h) = cx.try_global::<AppHandles>() {
+                let model = h.model.clone();
+                model.update(cx, |m, cx| m.rescan_current(cx));
+            }
+        });
+        cx.on_action(|_: &OpenSettings, cx| {
+            open_or_focus_main_window(cx);
+            if let Some(h) = cx.try_global::<AppHandles>() {
+                let model = h.model.clone();
+                model.update(cx, |m, cx| m.open_settings(cx));
+            }
+        });
+        cx.on_action(|_: &CheckForUpdates, cx| {
+            if let Some(h) = cx.try_global::<AppHandles>() {
+                let updater = h.updater.clone();
+                updater.update(cx, |u, cx| u.check(true, cx));
+            }
+        });
+        cx.on_action(|_: &DismissOverlay, cx| {
+            if let Some(h) = cx.try_global::<AppHandles>() {
+                let model = h.model.clone();
+                model.update(cx, |m, cx| {
+                    if m.alert.is_some() {
+                        m.answer_alert(0, cx);
+                    } else if m.confirming {
+                        m.close_confirm(cx);
+                    } else if m.page == app_model::Page::Settings {
+                        m.close_settings(cx);
+                    }
+                });
+            }
+        });
         preferences::Appearance::apply(preferences::Appearance::saved(), cx);
         preferences::Language::apply(preferences::Language::saved(), cx);
         let model = cx.new(AppModel::new);

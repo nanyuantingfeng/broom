@@ -685,15 +685,12 @@ impl AppModel {
         self.phase != Phase::Idle
     }
 
-    /// Ticks: what the recognizers preselected plus the user's own choices, on every disk.
+    /// Keeps only the user's explicit selections that still exist across all disks.
+    /// Nothing is preselected automatically on initial scan.
     pub fn reset_selection(&mut self, cx: &App) {
-        let mut pre: HashSet<String> = HashSet::new();
         let mut all: HashSet<String> = HashSet::new();
         let mut take = |items: &[ReclaimItem]| {
             for i in items {
-                if i.preselected {
-                    pre.insert(i.id.clone());
-                }
                 all.insert(i.id.clone());
             }
         };
@@ -707,10 +704,11 @@ impl AppModel {
                 take(&t.items);
             }
         }
-        self.selection = pre
-            .union(&self.user_on)
+        self.selection = self
+            .user_on
+            .iter()
             .filter(|id| !self.user_off.contains(id.as_str()) && all.contains(id.as_str()))
-            .map(|id| (*id).clone())
+            .cloned()
             .collect();
         self.rebuild_summary();
     }
@@ -981,7 +979,7 @@ impl AppModel {
     pub fn run_system_scan(&mut self, cx: &mut Context<Self>) {
         if self.demo.is_some() {
             let report = demo_system_scan();
-            self.system_scan_selection = report.preselected_ids();
+            self.system_scan_selection.clear();
             self.system_scan = Some(report);
             self.system_scan_loading = false;
             cx.notify();
@@ -995,7 +993,7 @@ impl AppModel {
                 .background_spawn(async move { system_scan::scan(tree.as_deref()) })
                 .await;
             this.update(cx, |m, cx| {
-                m.system_scan_selection = report.preselected_ids();
+                m.system_scan_selection.clear();
                 m.system_scan = Some(report);
                 m.system_scan_loading = false;
                 cx.notify();
@@ -1047,7 +1045,7 @@ impl AppModel {
             }
             if had_sys_scan {
                 let report = demo_system_scan();
-                self.system_scan_selection = report.preselected_ids();
+                self.system_scan_selection.clear();
                 self.system_scan = Some(report);
             }
             cx.notify();

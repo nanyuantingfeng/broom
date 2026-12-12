@@ -1,6 +1,8 @@
 //! Shared modern desktop UI primitives: semantic icons, typography, stacked capacity bar,
 //! legend, live badge, floating status pill, first-scan hero, and interactive selection list.
 
+use std::sync::{Arc, LazyLock, OnceLock};
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
@@ -13,6 +15,59 @@ use disk_core::fmt::{ago, bytes as fmt_bytes, count as fmt_count, l, now, tilde}
 use disk_core::model::{ReclaimItem, Thing, ThingKind, Tier};
 
 use crate::app_model::{AppModel, LiveState, Phase, Section, kind_color};
+
+const MISSING_FONT_PROBE: &str = "broom-missing-mono-font-probe";
+const APPLE_MONO_FONTS: &[&str] = &[".SF NS Mono", "SF Mono"];
+
+/// Cached OpenType `tnum` (tabular figures) on macOS's native SF Pro system font.
+/// Keeps hero metrics and mixed CJK/numeric labels crisp and Apple-native while aligning digits.
+pub fn tabular_features() -> FontFeatures {
+    static FEATURES: LazyLock<FontFeatures> =
+        LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_string(), 1)])));
+    FEATURES.clone()
+}
+
+/// Cached OpenType `tnum` + `zero` for pure-ASCII technical readouts (axes, dates, version tags).
+pub fn mono_features() -> FontFeatures {
+    static FEATURES: LazyLock<FontFeatures> = LazyLock::new(|| {
+        FontFeatures(Arc::new(vec![
+            ("tnum".to_string(), 1),
+            ("zero".to_string(), 1),
+        ]))
+    });
+    FEATURES.clone()
+}
+
+/// Resolves macOS's native Apple monospace font (`.SF NS Mono` -> theme fallback `Menlo`).
+/// Deliberately avoids third-party quirky coding fonts like `Maple Mono`.
+pub fn mono_font_family(cx: &App) -> SharedString {
+    static RESOLVED: OnceLock<SharedString> = OnceLock::new();
+    RESOLVED
+        .get_or_init(|| {
+            let text_system = cx.text_system();
+            let missing = text_system.resolve_font(&font(MISSING_FONT_PROBE));
+            for candidate in APPLE_MONO_FONTS {
+                if text_system.resolve_font(&font(*candidate)) != missing {
+                    return SharedString::from(*candidate);
+                }
+            }
+            cx.theme().mono_font_family.clone()
+        })
+        .clone()
+}
+
+/// Native macOS SF Pro container with `tabular-nums` for hero numbers, byte sizes, counts,
+/// and mixed CJK/numeric UI strings.
+pub fn tabular_div() -> Div {
+    div().font_features(tabular_features())
+}
+
+/// Pure-ASCII Apple SF Mono container (`tnum` + `zero`) for chart axis ticks, dates, and version pills.
+pub fn mono_div(cx: &App) -> Div {
+    div()
+        .font_family(mono_font_family(cx))
+        .font_features(mono_features())
+}
 
 /// Crisp Lucide icon for each sidebar section.
 pub fn section_icon(section: Section) -> IconName {
@@ -51,92 +106,348 @@ pub fn icon_px(name: IconName, side: Pixels, color: Hsla) -> impl IntoElement {
     Icon::new(name).size(side).text_color(color).flex_shrink_0()
 }
 
-/// Liquid Glass translucent sidebar fill over macOS `NSVisualEffectView` blur.
+/// Whether the window should render solid opaque surfaces instead of frosted translucency.
+fn is_solid_surface() -> bool {
+    crate::platform::reduce_transparency()
+        || crate::preferences::WindowOpacity::current_pct()
+            >= crate::preferences::WindowOpacity::MAX_PCT
+}
+
+/// L1 Liquid Glass sidebar fill over GPUI `WindowBackgroundAppearance::Blurred`.
+/// Scales dynamically with user-configured `WindowOpacity` while staying slightly airier than canvas.
 pub fn glass_sidebar_bg(cx: &App) -> Background {
-    if cx.theme().mode.is_dark() {
+    let dark = cx.theme().mode.is_dark();
+    if is_solid_surface() {
+        return if dark {
+            rgb(0x181a22).into()
+        } else {
+            rgb(0xf2f4f9).into()
+        };
+    }
+    let p = crate::preferences::WindowOpacity::optical();
+    if dark {
+        let top = (p * 0.86).clamp(0.02, 0.90);
+        let bot = (p * 0.92).clamp(0.04, 0.94);
         linear_gradient(
             180.0,
-            linear_color_stop(rgb(0x1d2029).opacity(0.56), 0.0),
-            linear_color_stop(rgb(0x14161d).opacity(0.48), 1.0),
+            linear_color_stop(rgb(0x1b1e28).opacity(top), 0.0),
+            linear_color_stop(rgb(0x151821).opacity(bot), 1.0),
         )
     } else {
+        let top = (p * 0.90).clamp(0.03, 0.94);
+        let bot = (p * 0.82).clamp(0.02, 0.88);
         linear_gradient(
             180.0,
-            linear_color_stop(rgb(0xf7f9fe).opacity(0.54), 0.0),
-            linear_color_stop(rgb(0xedf1fa).opacity(0.44), 1.0),
+            linear_color_stop(rgb(0xf4f6fb).opacity(top), 0.0),
+            linear_color_stop(rgb(0xeaeef7).opacity(bot), 1.0),
         )
     }
 }
 
-/// Liquid Glass translucent main content pane wash over the blurred desktop backdrop.
+/// L1 Liquid Glass main canvas wash over GPUI `WindowBackgroundAppearance::Blurred`.
+/// Driven live by `WindowOpacity::optical()` across `5%..=100%`.
 pub fn glass_canvas_bg(cx: &App) -> Background {
-    if cx.theme().mode.is_dark() {
+    let dark = cx.theme().mode.is_dark();
+    if is_solid_surface() {
+        return if dark {
+            rgb(0x13151b).into()
+        } else {
+            rgb(0xfafbfd).into()
+        };
+    }
+    let p = crate::preferences::WindowOpacity::optical();
+    if dark {
+        let top = (p * 0.96).clamp(0.03, 0.95);
+        let bot = p.clamp(0.05, 0.98);
         linear_gradient(
             180.0,
-            linear_color_stop(rgb(0x171920).opacity(0.74), 0.0),
-            linear_color_stop(rgb(0x13151b).opacity(0.70), 1.0),
+            linear_color_stop(rgb(0x161922).opacity(top), 0.0),
+            linear_color_stop(rgb(0x13161e).opacity(bot), 1.0),
         )
     } else {
+        let top = (p * 0.98).clamp(0.04, 0.97);
+        let bot = (p * 0.92).clamp(0.03, 0.92);
         linear_gradient(
             180.0,
-            linear_color_stop(rgb(0xffffff).opacity(0.74), 0.0),
-            linear_color_stop(rgb(0xf7f9fd).opacity(0.68), 1.0),
+            linear_color_stop(rgb(0xfafbfd).opacity(top), 0.0),
+            linear_color_stop(rgb(0xf4f6fb).opacity(bot), 1.0),
         )
     }
 }
 
-/// Airy frosted top titlebar glass strip.
+/// Subtle frosted top titlebar strip rendered inside the main canvas.
 pub fn glass_toolbar_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x222630).opacity(0.42).into()
+    let dark = cx.theme().mode.is_dark();
+    if is_solid_surface() {
+        return if dark {
+            rgb(0x181b23).into()
+        } else {
+            rgb(0xf4f6fa).into()
+        };
+    }
+    let p = crate::preferences::WindowOpacity::optical();
+    if dark {
+        rgb(0x1f2432).opacity((p * 0.34).clamp(0.02, 0.36)).into()
     } else {
-        rgb(0xffffff).opacity(0.46).into()
+        rgb(0xffffff).opacity((p * 0.56).clamp(0.04, 0.58)).into()
     }
 }
 
-/// Hairline glass edge / divider that catches light softly in both themes.
+/// High-contrast pinned bottom action bar surface (prevents scrolled rows from ghosting through
+/// in GPUI where per-element backdrop-filter blur is unavailable).
+pub fn glass_bottom_bar_bg(cx: &App) -> Hsla {
+    let dark = cx.theme().mode.is_dark();
+    if is_solid_surface() {
+        return if dark {
+            rgb(0x161922).into()
+        } else {
+            rgb(0xf6f8fc).into()
+        };
+    }
+    let alpha = (0.54 + crate::preferences::WindowOpacity::optical() * 0.40).clamp(0.55, 0.94);
+    if dark {
+        rgb(0x181b25).opacity(alpha).into()
+    } else {
+        rgb(0xf9fafd).opacity(alpha).into()
+    }
+}
+
+/// Luminous frosted toolbar fill for in-page batch selection / filter strips.
+pub fn glass_batch_bar_bg(cx: &App) -> Hsla {
+    let dark = cx.theme().mode.is_dark();
+    if is_solid_surface() {
+        return if dark {
+            rgb(0x1b1e28).into()
+        } else {
+            rgb(0xf2f4f9).into()
+        };
+    }
+    let p = crate::preferences::WindowOpacity::optical();
+    if dark {
+        white().opacity((0.045 + p * 0.03).clamp(0.045, 0.08))
+    } else {
+        let alpha = (0.12 + p * 0.76).clamp(0.12, 0.88);
+        rgb(0xffffff).opacity(alpha).into()
+    }
+}
+
+/// Specular hairline glass edge / divider that catches light crisply in both themes.
 pub fn glass_border_color(cx: &App) -> Hsla {
     if cx.theme().mode.is_dark() {
-        white().opacity(0.11)
+        white().opacity(0.12)
     } else {
         black().opacity(0.08)
     }
 }
 
-/// Frosted Liquid Glass modal sheet surface (Clean Sheet, Alert, Force Quit, Treemap preview).
+/// Ultra-fine inner row separator inside cards and recessed wells.
+pub fn glass_hairline_color(cx: &App) -> Hsla {
+    if cx.theme().mode.is_dark() {
+        white().opacity(0.08)
+    } else {
+        black().opacity(0.06)
+    }
+}
+
+/// Subtle additive white-frost hover fill (avoids muddy opaque gray blocks over glass).
+pub fn glass_row_hover_bg(cx: &App) -> Hsla {
+    if cx.theme().mode.is_dark() {
+        white().opacity(0.065)
+    } else {
+        black().opacity(0.035)
+    }
+}
+
+/// L5 high-contrast frosted modal sheet surface (Clean Sheet, Alert, Force Quit, Treemap preview).
 pub fn glass_modal_surface(cx: &App) -> Div {
     let dark = cx.theme().mode.is_dark();
+    let solid = is_solid_surface();
+    let alpha = (0.68 + crate::preferences::WindowOpacity::optical() * 0.28).clamp(0.68, 0.96);
     div()
         .bg(if dark {
-            rgb(0x1d2028).opacity(0.88)
+            if solid {
+                rgb(0x181b24).into()
+            } else {
+                Hsla::from(rgb(0x1a1e29).opacity(alpha))
+            }
+        } else if solid {
+            rgb(0xffffff).into()
         } else {
-            rgb(0xffffff).opacity(0.88)
+            Hsla::from(rgb(0xffffff).opacity(alpha))
         })
         .border_1()
         .border_color(if dark {
-            white().opacity(0.14)
+            white().opacity(0.15)
         } else {
             black().opacity(0.09)
         })
         .shadow_xl()
 }
 
-/// Subtle elevated Liquid Glass card surface that adapts cleanly to light and dark modes.
+/// L2 Outer Frosted Glass module card surface lifted gently above the canvas.
 pub fn card_surface(cx: &App) -> Div {
     let dark = cx.theme().mode.is_dark();
+    let solid = is_solid_surface();
+    let light_alpha =
+        (0.08 + crate::preferences::WindowOpacity::optical() * 0.84).clamp(0.08, 0.92);
     div()
         .bg(if dark {
-            rgb(0x282c38).opacity(0.50)
+            if solid {
+                rgb(0x1c1f29).into()
+            } else {
+                white().opacity(0.06)
+            }
+        } else if solid {
+            rgb(0xffffff).into()
         } else {
-            rgb(0xffffff).opacity(0.62)
+            Hsla::from(rgb(0xffffff).opacity(light_alpha))
         })
         .border_1()
         .border_color(if dark {
-            white().opacity(0.10)
+            white().opacity(0.12)
         } else {
             black().opacity(0.07)
         })
         .shadow_xs()
+}
+
+/// L3 Inner Recessed Glass Well (Glass-in-Glass): carved-in basin nested inside `card_surface`.
+pub fn recessed_well(cx: &App) -> Div {
+    let dark = cx.theme().mode.is_dark();
+    let solid = is_solid_surface();
+    let dark_alpha = (0.03 + crate::preferences::WindowOpacity::optical() * 0.44).clamp(0.04, 0.48);
+    div()
+        .rounded(px(12.))
+        .bg(if dark {
+            if solid {
+                rgb(0x101218).into()
+            } else {
+                Hsla::from(rgb(0x0c0e15).opacity(dark_alpha))
+            }
+        } else if solid {
+            rgb(0xf1f4f9).into()
+        } else {
+            Hsla::from(rgb(0x0f172a).opacity(0.04))
+        })
+        .border_1()
+        .border_color(if dark {
+            white().opacity(0.08)
+        } else {
+            black().opacity(0.06)
+        })
+}
+
+/// L4 Additive White Frost micro-tile nested inside a recessed well or outer card.
+pub fn micro_tile(cx: &App) -> Div {
+    let dark = cx.theme().mode.is_dark();
+    let light_alpha =
+        (0.12 + crate::preferences::WindowOpacity::optical() * 0.80).clamp(0.12, 0.92);
+    div()
+        .rounded(px(10.))
+        .bg(if dark {
+            white().opacity(0.065)
+        } else {
+            rgb(0xffffff).opacity(light_alpha).into()
+        })
+        .border_1()
+        .border_color(if dark {
+            white().opacity(0.11)
+        } else {
+            black().opacity(0.065)
+        })
+}
+
+/// Compact summary pill placed on the right edge of module headers (e.g. `12 items · 38 GB`).
+pub fn meta_pill(text: String, cx: &App) -> impl IntoElement {
+    let dark = cx.theme().mode.is_dark();
+    tabular_div()
+        .px(px(9.))
+        .py(px(3.))
+        .rounded(px(7.))
+        .bg(if dark {
+            white().opacity(0.08)
+        } else {
+            black().opacity(0.045)
+        })
+        .border_1()
+        .border_color(if dark {
+            white().opacity(0.12)
+        } else {
+            black().opacity(0.07)
+        })
+        .text_size(px(11.5))
+        .line_height(px(15.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().foreground.opacity(0.82))
+        .flex_shrink_0()
+        .child(text)
+}
+
+/// Compact frosted squircle icon container for workbench module headers and kind cards.
+pub fn module_icon_well(icon: IconName, tint: Rgba, cx: &App) -> impl IntoElement {
+    let dark = cx.theme().mode.is_dark();
+    div()
+        .size(px(26.))
+        .rounded(px(8.))
+        .bg(tint.opacity(if dark { 0.16 } else { 0.12 }))
+        .border_1()
+        .border_color(tint.opacity(if dark { 0.28 } else { 0.20 }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .child(icon_px(icon, px(14.), tint.into()))
+}
+
+/// Standardized Smoked Glass module header strip: leading icon well + title/subtitle + trailing metadata.
+pub fn module_header(
+    icon: IconName,
+    tint: Rgba,
+    title: String,
+    subtitle: Option<String>,
+    trailing: Option<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .min_w_0()
+                .child(module_icon_well(icon, tint, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .line_height(px(18.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().foreground)
+                                .truncate()
+                                .child(title),
+                        )
+                        .when_some(subtitle, |d, sub| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .line_height(px(15.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(sub),
+                            )
+                        }),
+                ),
+        )
+        .when_some(trailing, |d, t| d.child(div().flex_shrink_0().child(t)))
 }
 
 /// One band of the capacity bar, in the order they are drawn.
@@ -203,20 +514,100 @@ pub fn segments(m: &AppModel, cx: &App) -> Vec<Segment> {
     segs
 }
 
+/// Native macOS Liquid Glass segmented control track: recessed translucent rail.
+pub fn segmented_track(items: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let dark = cx.theme().mode.is_dark();
+    div()
+        .flex()
+        .items_center()
+        .p(px(2.5))
+        .rounded(px(8.5))
+        .bg(if dark {
+            white().opacity(0.07)
+        } else {
+            black().opacity(0.055)
+        })
+        .border_1()
+        .border_color(if dark {
+            white().opacity(0.08)
+        } else {
+            black().opacity(0.045)
+        })
+        .gap(px(2.))
+        .children(items)
+        .into_any_element()
+}
+
+/// Native macOS Liquid Glass segmented control item: floating frosted/white thumb when picked.
+pub fn segmented_item(
+    id: impl Into<SharedString>,
+    label: String,
+    picked: bool,
+    cx: &App,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let dark = cx.theme().mode.is_dark();
+    div()
+        .id(ElementId::Name(id.into()))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .font_weight(if picked {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .px(px(11.))
+        .py(px(4.5))
+        .rounded(px(6.5))
+        .cursor_pointer()
+        .when(picked, |d| {
+            d.bg(if dark {
+                white().opacity(0.16)
+            } else {
+                rgb(0xffffff).into()
+            })
+            .text_color(cx.theme().foreground)
+            .border_1()
+            .border_color(if dark {
+                white().opacity(0.20)
+            } else {
+                black().opacity(0.06)
+            })
+            .shadow_xs()
+        })
+        .when(!picked, |d| {
+            d.border_1()
+                .border_color(transparent_black())
+                .text_color(cx.theme().muted_foreground)
+                .hover(|d| d.text_color(cx.theme().foreground))
+        })
+        .child(label)
+        .on_click(on_click)
+        .into_any_element()
+}
+
 /// Sleek macOS-style stacked segmented horizontal capacity bar.
 pub fn capacity_bar(segs: &[Segment], total: u64, height: Pixels, cx: &App) -> impl IntoElement {
     let total_f = total.max(1) as f64;
     let visible: Vec<&Segment> = segs.iter().filter(|s| s.bytes > 0).collect();
-    let track_bg = if cx.theme().mode.is_dark() {
+    let dark = cx.theme().mode.is_dark();
+    let track_bg = if dark {
         rgb(0xffffff).opacity(0.08)
     } else {
         rgb(0x000000).opacity(0.06)
+    };
+    let track_border = if dark {
+        white().opacity(0.09)
+    } else {
+        black().opacity(0.06)
     };
     div()
         .h(height)
         .w_full()
         .rounded(height * 0.42)
         .bg(track_bg)
+        .border_1()
+        .border_color(track_border)
         .overflow_hidden()
         .flex()
         .items_stretch()
@@ -267,7 +658,7 @@ fn legend_item(color: Hsla, title: String, bytes: u64, cx: &App) -> AnyElement {
                 .child(title),
         )
         .child(
-            div()
+            tabular_div()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(cx.theme().foreground)
@@ -276,7 +667,7 @@ fn legend_item(color: Hsla, title: String, bytes: u64, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Iconic split metric display: large bold numeric value with smaller muted unit on the baseline.
+/// Iconic split metric display: large bold native SF Pro (`tabular-nums`) numeral with muted baseline unit.
 pub fn big_number_bytes(bytes: u64, size: Pixels, cx: &App) -> impl IntoElement {
     let formatted = fmt_bytes(bytes);
     let mut parts = formatted.splitn(2, ' ');
@@ -287,7 +678,7 @@ pub fn big_number_bytes(bytes: u64, size: Pixels, cx: &App) -> impl IntoElement 
         .items_baseline()
         .gap(px(6.))
         .child(
-            div()
+            tabular_div()
                 .text_size(size)
                 .line_height(size * 1.06)
                 .font_weight(FontWeight::BOLD)
@@ -296,7 +687,7 @@ pub fn big_number_bytes(bytes: u64, size: Pixels, cx: &App) -> impl IntoElement 
         )
         .when(!unit.is_empty(), |d| {
             d.child(
-                div()
+                tabular_div()
                     .text_size(size * 0.40)
                     .line_height(size * 0.48)
                     .font_weight(FontWeight::MEDIUM)
@@ -335,13 +726,13 @@ pub fn status_pill(m: &AppModel, cx: &App) -> Option<AnyElement> {
             .py(px(9.))
             .rounded_full()
             .bg(if dark {
-                rgb(0x222632).opacity(0.82)
+                rgb(0x12151e).opacity(0.88)
             } else {
-                rgb(0xffffff).opacity(0.84)
+                rgb(0xffffff).opacity(0.88)
             })
             .border_1()
             .border_color(if dark {
-                white().opacity(0.14)
+                white().opacity(0.13)
             } else {
                 black().opacity(0.09)
             })
@@ -352,7 +743,7 @@ pub fn status_pill(m: &AppModel, cx: &App) -> Option<AnyElement> {
                     .color(cx.theme().primary),
             )
             .child(
-                div()
+                tabular_div()
                     .text_sm()
                     .text_color(cx.theme().foreground)
                     .child(text),
@@ -525,6 +916,7 @@ pub fn selected_items_list(
                 .or_else(|| (!group_name.is_empty()).then(|| group_name.to_string()));
             let item_clone = item.clone();
             let model_click = model.clone();
+            let row_hover = glass_row_hover_bg(cx);
             div()
                 .id(ElementId::Name(format!("sel-row-{}", item.id).into()))
                 .flex()
@@ -533,7 +925,7 @@ pub fn selected_items_list(
                 .px_2()
                 .py(px(6.))
                 .rounded_lg()
-                .hover(|d| d.bg(cx.theme().muted.opacity(0.6)))
+                .hover(move |d| d.bg(row_hover))
                 .child(
                     div()
                         .id(ElementId::Name(format!("sel-rm-{}", item.id).into()))
@@ -582,7 +974,7 @@ pub fn selected_items_list(
                         }),
                 )
                 .child(
-                    div()
+                    tabular_div()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .flex_shrink_0()

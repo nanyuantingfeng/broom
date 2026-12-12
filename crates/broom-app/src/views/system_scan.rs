@@ -22,8 +22,9 @@ use disk_core::system_scan::{SystemCategory, SystemCategoryKind, SystemJunkGroup
 
 use crate::app_model::{AppModel, Phase};
 use crate::views::components::{
-    amount, big_number_bytes, card_surface, glass_border_color, glass_toolbar_bg, icon_px,
-    tier_badge,
+    amount, big_number_bytes, card_surface, glass_batch_bar_bg, glass_border_color,
+    glass_bottom_bar_bg, glass_hairline_color, glass_row_hover_bg, icon_px, meta_pill,
+    module_icon_well, recessed_well, tabular_div, tier_badge,
 };
 use crate::views::thumbnail::app_icon_tile;
 
@@ -148,14 +149,9 @@ impl SystemScanView {
         demo: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let dark = cx.theme().mode.is_dark();
         let id_toggle = item.id.clone();
         let reveal_path = item.path.clone().filter(|_| !demo);
-        let hover_bg = if dark {
-            white().opacity(0.045)
-        } else {
-            black().opacity(0.03)
-        };
+        let hover_bg = glass_row_hover_bg(cx);
 
         div()
             .id(ElementId::Name(format!("ss-leaf-{}", item.id).into()))
@@ -257,7 +253,7 @@ impl SystemScanView {
                                 .items_center()
                                 .justify_center()
                                 .opacity(0.6)
-                                .hover(|d| d.opacity(1.0).bg(cx.theme().accent))
+                                .hover(move |d| d.opacity(1.0).bg(hover_bg))
                                 .child(icon_px(
                                     IconName::FolderOpen,
                                     px(13.),
@@ -270,7 +266,7 @@ impl SystemScanView {
                         )
                     })
                     .child(
-                        div()
+                        tabular_div()
                             .min_w(px(64.))
                             .text_right()
                             .text_size(px(12.5))
@@ -326,7 +322,7 @@ impl SystemScanView {
             .flex()
             .flex_col()
             .when(!last, |d| {
-                d.border_b_1().border_color(glass_border_color(cx))
+                d.border_b_1().border_color(glass_hairline_color(cx))
             })
             .child(
                 div()
@@ -406,7 +402,7 @@ impl SystemScanView {
                             .flex_shrink_0()
                             .when(sel_bytes > 0 && sel_bytes < total_bytes, |d| {
                                 d.child(
-                                    div()
+                                    tabular_div()
                                         .text_size(px(11.5))
                                         .text_color(cx.theme().primary)
                                         .child(l(
@@ -416,7 +412,7 @@ impl SystemScanView {
                                 )
                             })
                             .child(
-                                div()
+                                tabular_div()
                                     .min_w(px(64.))
                                     .text_right()
                                     .text_size(px(13.))
@@ -483,11 +479,17 @@ impl SystemScanView {
             .map(|(idx, g)| self.render_group_row(g, selection, demo, idx + 1 == group_count, cx))
             .collect();
 
-        div()
+        let cat_meta = l(
+            &format!("已选 {} / {}", fmt_bytes(selected_bytes), fmt_bytes(total)),
+            &format!("{} / {}", fmt_bytes(selected_bytes), fmt_bytes(total)),
+        );
+
+        card_surface(cx)
+            .rounded(px(16.))
+            .p(px(14.))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            // Category header (matches screenshots #2 / #3 / #4 rhythm).
+            .gap(px(10.))
             .child(
                 div()
                     .flex()
@@ -498,61 +500,42 @@ impl SystemScanView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.))
+                            .gap(px(10.))
+                            .child(module_icon_well(icon, accent, cx))
                             .child(
                                 div()
-                                    .size(px(26.))
-                                    .rounded(px(7.))
-                                    .bg(accent.opacity(0.16))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon_px(icon, px(15.), accent.into())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(15.))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(accent)
+                                    .text_color(cx.theme().foreground)
                                     .child(cat.kind.title()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(l(
-                                        &format!("共 {}，已选择", fmt_bytes(total)),
-                                        &format!("Total {}, selected", fmt_bytes(total)),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(accent)
-                                    .child(fmt_bytes(selected_bytes)),
                             ),
                     )
-                    .child(Self::tri_checkbox(
-                        format!("ss-cchk-{:?}", cat.kind),
-                        all_sel,
-                        some_sel,
-                        accent,
-                        cx,
-                        cx.listener(move |this, _, _, cx| {
-                            this.model.update(cx, |m, cx| {
-                                if all_sel {
-                                    m.apply_system_scan_selection(&[], &ids_click, cx);
-                                } else {
-                                    m.apply_system_scan_selection(&ids_click, &[], cx);
-                                }
-                            });
-                        }),
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(meta_pill(cat_meta, cx))
+                            .child(Self::tri_checkbox(
+                                format!("ss-cchk-{:?}", cat.kind),
+                                all_sel,
+                                some_sel,
+                                accent,
+                                cx,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.model.update(cx, |m, cx| {
+                                        if all_sel {
+                                            m.apply_system_scan_selection(&[], &ids_click, cx);
+                                        } else {
+                                            m.apply_system_scan_selection(&ids_click, &[], cx);
+                                        }
+                                    });
+                                }),
+                            )),
+                    ),
             )
             .child(
-                card_surface(cx)
-                    .rounded(px(14.))
+                recessed_well(cx)
                     .overflow_hidden()
                     .flex()
                     .flex_col()
@@ -668,7 +651,6 @@ impl Render for SystemScanView {
         let sel_count = selected_items.len();
         let sel_bytes: u64 = selected_items.iter().map(|i| i.estimate).sum();
         let cleaning = matches!(phase, Phase::Cleaning { .. });
-        let dark = cx.theme().mode.is_dark();
 
         let cards: Vec<AnyElement> = filtered_cats
             .iter()
@@ -792,11 +774,7 @@ impl Render for SystemScanView {
                                         .px(px(10.))
                                         .py(px(6.))
                                         .rounded(px(10.))
-                                        .bg(if dark {
-                                            rgb(0x252935).opacity(0.55)
-                                        } else {
-                                            rgb(0xffffff).opacity(0.62)
-                                        })
+                                        .bg(glass_batch_bar_bg(cx))
                                         .border_1()
                                         .border_color(glass_border_color(cx))
                                         .child(
@@ -957,7 +935,7 @@ impl Render for SystemScanView {
                     .py(px(12.))
                     .border_t_1()
                     .border_color(glass_border_color(cx))
-                    .bg(glass_toolbar_bg(cx))
+                    .bg(glass_bottom_bar_bg(cx))
                     .child(
                         div()
                             .flex()
@@ -974,7 +952,7 @@ impl Render for SystemScanView {
                                     )),
                             )
                             .child(
-                                div()
+                                tabular_div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(l(

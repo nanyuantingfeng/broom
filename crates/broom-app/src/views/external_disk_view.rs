@@ -18,8 +18,10 @@ use disk_core::model::{ReclaimItem, Thing, ThingKind, Tier};
 use crate::app_model::{AppModel, Phase, kind_color};
 use crate::external_disk::ExternalDisk;
 use crate::views::components::{
-    Segment, amount, big_number_bytes, capacity_bar, glass_border_color, glass_toolbar_bg, icon_px,
-    legend, selected_items_list, tier_badge,
+    Segment, amount, big_number_bytes, capacity_bar, card_surface, glass_batch_bar_bg,
+    glass_border_color, glass_bottom_bar_bg, glass_hairline_color, glass_row_hover_bg, icon_px,
+    legend, meta_pill, module_header, recessed_well, segmented_item, segmented_track,
+    selected_items_list, tabular_div, tier_badge,
 };
 use crate::views::treemap::TreemapView;
 
@@ -126,17 +128,18 @@ impl ExternalDiskView {
         let id_expand = t.id.clone();
         let ids_click = ids.clone();
         let reveal_path = t.path.clone().filter(|_| !demo);
+        let row_hover = glass_row_hover_bg(cx);
 
         let header = div()
             .id(ElementId::Name(format!("ext-t-{}", t.id).into()))
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(6.))
+            .px(px(10.))
             .py(px(10.))
             .rounded(px(10.))
             .cursor_pointer()
-            .hover(|d| d.bg(cx.theme().muted.opacity(0.5)))
+            .hover(move |d| d.bg(row_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.expanded.contains(&id_expand) {
                     this.expanded.remove(&id_expand);
@@ -239,7 +242,7 @@ impl ExternalDiskView {
                         .justify_center()
                         .flex_shrink_0()
                         .opacity(0.55)
-                        .hover(|d| d.opacity(1.0).bg(cx.theme().accent))
+                        .hover(move |d| d.opacity(1.0).bg(row_hover))
                         .child(icon_px(
                             IconName::FolderOpen,
                             px(14.),
@@ -258,7 +261,7 @@ impl ExternalDiskView {
                     .items_end()
                     .flex_shrink_0()
                     .child(
-                        div()
+                        tabular_div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
@@ -266,7 +269,7 @@ impl ExternalDiskView {
                     )
                     .when(t.bytes != t.reclaimable(), |d| {
                         d.child(
-                            div()
+                            tabular_div()
                                 .text_size(px(11.))
                                 .text_color(cx.theme().muted_foreground)
                                 .child(l(
@@ -291,7 +294,7 @@ impl ExternalDiskView {
             .flex_col()
             .pb(if expanded { px(6.) } else { px(0.) })
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.65))
+            .border_color(glass_hairline_color(cx))
             .child(header)
             .children(items)
             .into_any_element()
@@ -312,6 +315,7 @@ impl ExternalDiskView {
             .map(|r| format!("{}{r}", l(" · 恢复：", " · restore: ")))
             .unwrap_or_default();
         let reveal_path = item.path.clone().filter(|_| !demo);
+        let item_hover = glass_row_hover_bg(cx);
 
         div()
             .id(ElementId::Name(format!("ext-i-{}", item.id).into()))
@@ -319,11 +323,11 @@ impl ExternalDiskView {
             .items_start()
             .gap(px(10.))
             .pl(px(52.))
-            .pr(px(6.))
+            .pr(px(10.))
             .py(px(7.))
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|d| d.bg(cx.theme().muted.opacity(0.45)))
+            .hover(move |d| d.bg(item_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model.update(cx, |m, cx| m.toggle(&item_click, cx));
             }))
@@ -397,7 +401,7 @@ impl ExternalDiskView {
                         .justify_center()
                         .flex_shrink_0()
                         .opacity(0.45)
-                        .hover(|d| d.opacity(1.0).bg(cx.theme().accent))
+                        .hover(move |d| d.opacity(1.0).bg(item_hover))
                         .child(icon_px(
                             IconName::FolderOpen,
                             px(13.),
@@ -672,11 +676,7 @@ impl Render for ExternalDiskView {
                         .py(px(6.))
                         .mt(px(4.))
                         .rounded(px(10.))
-                        .bg(if dark_bar {
-                            rgb(0x252935).opacity(0.55)
-                        } else {
-                            rgb(0xffffff).opacity(0.62)
-                        })
+                        .bg(glass_batch_bar_bg(cx))
                         .border_1()
                         .border_color(glass_border_color(cx))
                         .child(div().flex().items_center().gap(px(4.)).children(left_btns))
@@ -720,19 +720,41 @@ impl Render for ExternalDiskView {
                     .collect();
                 things.sort_by_key(|t| std::cmp::Reverse(t.reclaimable()));
                 if !things.is_empty() {
+                    let group_total: u64 = things.iter().map(Thing::reclaimable).sum();
+                    let group_rows: Vec<AnyElement> = things
+                        .iter()
+                        .map(|t| self.thing_row(t, &selection, demo, cx))
+                        .collect();
                     rows.push(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().foreground)
-                            .pt(px(14.))
-                            .pb(px(4.))
-                            .child(kind.title())
+                        card_surface(cx)
+                            .mt(px(12.))
+                            .rounded(px(16.))
+                            .p(px(14.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .child(module_header(
+                                if kind == ThingKind::Project {
+                                    IconName::Hammer
+                                } else {
+                                    IconName::Clapperboard
+                                },
+                                kind_color(kind),
+                                kind.title(),
+                                None,
+                                Some(meta_pill(fmt_bytes(group_total), cx).into_any_element()),
+                                cx,
+                            ))
+                            .child(
+                                recessed_well(cx)
+                                    .px(px(6.))
+                                    .py(px(4.))
+                                    .flex()
+                                    .flex_col()
+                                    .children(group_rows),
+                            )
                             .into_any_element(),
                     );
-                    for t in &things {
-                        rows.push(self.thing_row(t, &selection, demo, cx));
-                    }
                 }
             }
             if rows.is_empty() {
@@ -861,63 +883,37 @@ impl Render for ExternalDiskView {
                     )
                     .child(capacity_bar(&segments, total, px(14.), cx))
                     .child(legend(&segments, free, cx))
-                    // Segmented control: Reclaimable List | Map
+                    // Native macOS Liquid Glass Segmented control: Reclaimable List | Map
                     .child(
-                        div().pt(px(4.)).flex().items_center().child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .p(px(3.))
-                                .rounded(px(9.))
-                                .bg(cx.theme().muted)
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .id("ext-tab-list")
-                                        .px(px(12.))
-                                        .py(px(5.))
-                                        .rounded(px(7.))
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .cursor_pointer()
-                                        .when(!show_map, |d| {
-                                            d.bg(cx.theme().primary)
-                                                .text_color(cx.theme().primary_foreground)
-                                        })
-                                        .when(show_map, |d| {
-                                            d.text_color(cx.theme().muted_foreground)
-                                                .hover(|d| d.text_color(cx.theme().foreground))
-                                        })
-                                        .child(l("可以清理", "Reclaimable"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                        div()
+                            .pt(px(4.))
+                            .flex()
+                            .items_center()
+                            .child(segmented_track(
+                                vec![
+                                    segmented_item(
+                                        "ext-tab-list",
+                                        l("可以清理", "Reclaimable"),
+                                        !show_map,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
                                             this.model
                                                 .update(cx, |m, cx| m.set_show_disk_map(false, cx));
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .id("ext-tab-map")
-                                        .px(px(12.))
-                                        .py(px(5.))
-                                        .rounded(px(7.))
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .cursor_pointer()
-                                        .when(show_map, |d| {
-                                            d.bg(cx.theme().primary)
-                                                .text_color(cx.theme().primary_foreground)
-                                        })
-                                        .when(!show_map, |d| {
-                                            d.text_color(cx.theme().muted_foreground)
-                                                .hover(|d| d.text_color(cx.theme().foreground))
-                                        })
-                                        .child(l("方块图", "Map"))
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                        }),
+                                    ),
+                                    segmented_item(
+                                        "ext-tab-map",
+                                        l("方块图", "Map"),
+                                        show_map,
+                                        cx,
+                                        cx.listener(|this, _, _, cx| {
                                             this.model
                                                 .update(cx, |m, cx| m.set_show_disk_map(true, cx));
-                                        })),
-                                ),
-                        ),
+                                        }),
+                                    ),
+                                ],
+                                cx,
+                            )),
                     ),
             )
             .child(body)
@@ -927,7 +923,7 @@ impl Render for ExternalDiskView {
                     div()
                         .border_t_1()
                         .border_color(glass_border_color(cx))
-                        .bg(glass_toolbar_bg(cx))
+                        .bg(glass_bottom_bar_bg(cx))
                         .px(px(28.))
                         .py(px(12.))
                         .child(
@@ -1015,7 +1011,7 @@ impl Render for ExternalDiskView {
                         .py(px(12.))
                         .border_t_1()
                         .border_color(glass_border_color(cx))
-                        .bg(glass_toolbar_bg(cx))
+                        .bg(glass_bottom_bar_bg(cx))
                         .child(
                             div()
                                 .id("ext-sel-toggle")
@@ -1055,7 +1051,7 @@ impl Render for ExternalDiskView {
                                         }),
                                 )
                                 .child(
-                                    div()
+                                    tabular_div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(l(

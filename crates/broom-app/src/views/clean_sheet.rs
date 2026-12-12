@@ -10,7 +10,7 @@ use disk_core::fmt::{bytes as fmt_bytes, l, tilde};
 use disk_core::model::{ReclaimAction, ReclaimItem, Tier};
 
 use crate::app_model::AppModel;
-use crate::views::components::glass_modal_surface;
+use crate::views::components::{glass_modal_surface, recessed_well, tabular_div};
 
 pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
     let m = model.read(cx);
@@ -149,7 +149,7 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
                         d.child(div().flex_1())
                     })
                     .child(
-                        div()
+                        tabular_div()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
                             .flex_shrink_0()
@@ -159,7 +159,8 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
             );
         }
         group_rows.push(
-            div()
+            recessed_well(cx)
+                .p(px(10.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -169,6 +170,7 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
                         .items_baseline()
                         .gap(px(8.))
                         .px(px(8.))
+                        .pb(px(2.))
                         .child(
                             div()
                                 .text_xs()
@@ -211,7 +213,7 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
                         .child(title),
                 )
                 .child(
-                    div()
+                    tabular_div()
                         .text_base()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(cx.theme().muted_foreground)

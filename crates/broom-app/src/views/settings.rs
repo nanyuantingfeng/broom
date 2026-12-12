@@ -5,6 +5,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -16,9 +17,11 @@ use disk_core::fmt::l;
 use crate::app_model::AppModel;
 use crate::command_line_tool::CommandLineTool;
 use crate::helper::Helper;
-use crate::preferences::{Appearance, DockIcon, Language};
+use crate::preferences::{Appearance, DockIcon, Language, WindowOpacity};
 use crate::updater::Updater;
-use crate::views::components::{card_surface, icon_px};
+use crate::views::components::{
+    card_surface, icon_px, meta_pill, recessed_well, segmented_item, segmented_track, tabular_div,
+};
 
 pub struct SettingsView {
     pub model: Entity<AppModel>,
@@ -26,6 +29,8 @@ pub struct SettingsView {
     pub helper: Entity<Helper>,
     cli: Option<Entity<CommandLineTool>>,
     appearance: Appearance,
+    opacity_pct: u8,
+    opacity_slider: Entity<SliderState>,
     language: Language,
     hide_dock_icon: bool,
 }
@@ -47,12 +52,40 @@ impl SettingsView {
         } else {
             None
         };
+        let opacity_pct = WindowOpacity::current_pct();
+        let opacity_slider = cx.new(|_| {
+            SliderState::new()
+                .min(f32::from(WindowOpacity::MIN_PCT))
+                .max(f32::from(WindowOpacity::MAX_PCT))
+                .step(1.0)
+                .default_value(f32::from(opacity_pct))
+        });
+        cx.subscribe(&opacity_slider, |this, _, ev: &SliderEvent, cx| match ev {
+            SliderEvent::Change(val) => {
+                let pct = WindowOpacity::clamp_pct(val.end().round() as u8);
+                this.opacity_pct = pct;
+                WindowOpacity::set_live(pct, cx);
+                this.model.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }
+            SliderEvent::Release(val) => {
+                let pct = WindowOpacity::clamp_pct(val.end().round() as u8);
+                this.opacity_pct = pct;
+                WindowOpacity::save(pct);
+                WindowOpacity::set_live(pct, cx);
+                this.model.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }
+        })
+        .detach();
         SettingsView {
             model,
             updater,
             helper,
             cli,
             appearance: Appearance::saved(),
+            opacity_pct,
+            opacity_slider,
             language: Language::saved(),
             hide_dock_icon: DockIcon::enabled(),
         }
@@ -158,10 +191,12 @@ impl SettingsView {
 
     /// macOS inset-grouped Liquid Glass section card.
     fn group(title: String, rows: Vec<AnyElement>, footer: Option<String>, cx: &App) -> AnyElement {
-        div()
+        card_surface(cx)
+            .rounded(px(16.))
+            .p(px(12.))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(
                 div()
                     .px(px(6.))
@@ -171,8 +206,7 @@ impl SettingsView {
                     .child(title),
             )
             .child(
-                card_surface(cx)
-                    .rounded(px(14.))
+                recessed_well(cx)
                     .overflow_hidden()
                     .flex()
                     .flex_col()
@@ -194,26 +228,7 @@ impl SettingsView {
 
     /// Native macOS segmented control: recessed pill track with an elevated floating thumb.
     fn segmented_track(items: Vec<AnyElement>, cx: &App) -> AnyElement {
-        let dark = cx.theme().mode.is_dark();
-        div()
-            .flex()
-            .items_center()
-            .p(px(2.5))
-            .rounded(px(8.5))
-            .bg(if dark {
-                white().opacity(0.07)
-            } else {
-                black().opacity(0.055)
-            })
-            .border_1()
-            .border_color(if dark {
-                white().opacity(0.06)
-            } else {
-                black().opacity(0.04)
-            })
-            .gap(px(2.))
-            .children(items)
-            .into_any_element()
+        segmented_track(items, cx)
     }
 
     fn segmented_item(
@@ -223,44 +238,7 @@ impl SettingsView {
         cx: &App,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let dark = cx.theme().mode.is_dark();
-        div()
-            .id(ElementId::Name(id.into()))
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .font_weight(if picked {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            })
-            .px(px(11.))
-            .py(px(4.5))
-            .rounded(px(6.5))
-            .cursor_pointer()
-            .when(picked, |d| {
-                d.bg(if dark {
-                    rgb(0x464c5c).opacity(0.95)
-                } else {
-                    rgb(0xffffff)
-                })
-                .text_color(cx.theme().foreground)
-                .border_1()
-                .border_color(if dark {
-                    white().opacity(0.14)
-                } else {
-                    black().opacity(0.06)
-                })
-                .shadow_xs()
-            })
-            .when(!picked, |d| {
-                d.border_1()
-                    .border_color(transparent_black())
-                    .text_color(cx.theme().muted_foreground)
-                    .hover(|d| d.text_color(cx.theme().foreground))
-            })
-            .child(label)
-            .on_click(on_click)
-            .into_any_element()
+        segmented_item(id, label, picked, cx, on_click)
     }
 }
 
@@ -349,6 +327,76 @@ impl Render for SettingsView {
             }))
             .into_any_element();
 
+        let reduced = crate::platform::reduce_transparency();
+        let opacity_pct = self.opacity_pct;
+        let opacity_control = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .when(!reduced && opacity_pct != WindowOpacity::DEFAULT_PCT, |d| {
+                d.child(
+                    div()
+                        .id("opacity-reset")
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().primary)
+                        .cursor_pointer()
+                        .hover(|d| d.opacity(0.8))
+                        .child(l("重置", "Reset"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let default_pct = WindowOpacity::DEFAULT_PCT;
+                            this.opacity_pct = default_pct;
+                            WindowOpacity::save(default_pct);
+                            WindowOpacity::set_live(default_pct, cx);
+                            this.opacity_slider.update(cx, |s, cx| {
+                                s.set_value(f32::from(default_pct), window, cx);
+                            });
+                            this.model.update(cx, |_, cx| cx.notify());
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                div().w(px(180.)).child(
+                    Slider::new(&self.opacity_slider)
+                        .horizontal()
+                        .bg(cx.theme().primary)
+                        .text_color(white())
+                        .disabled(reduced),
+                ),
+            )
+            .child(
+                tabular_div()
+                    .w(px(46.))
+                    .py(px(3.))
+                    .rounded(px(7.))
+                    .text_center()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(if dark {
+                        white().opacity(0.08)
+                    } else {
+                        black().opacity(0.045)
+                    })
+                    .border_1()
+                    .border_color(if dark {
+                        white().opacity(0.12)
+                    } else {
+                        black().opacity(0.07)
+                    })
+                    .text_color(if reduced {
+                        cx.theme().muted_foreground
+                    } else {
+                        cx.theme().foreground.opacity(0.88)
+                    })
+                    .child(if reduced {
+                        "100%".to_string()
+                    } else {
+                        format!("{opacity_pct}%")
+                    }),
+            )
+            .into_any_element();
+
         sections.push(Self::group(
             l("通用", "General"),
             vec![
@@ -362,6 +410,26 @@ impl Render for SettingsView {
                     )),
                     appearance_picker,
                     false,
+                    false,
+                    cx,
+                ),
+                Self::setting_row(
+                    IconName::Layers,
+                    rgb(0x0ea5e9),
+                    l("窗口不透明度", "Window Opacity"),
+                    Some(if reduced {
+                        l(
+                            "系统已开启「减少透明度」，当前使用纯色背景",
+                            "macOS Reduce Transparency is on; using solid backgrounds",
+                        )
+                    } else {
+                        l(
+                            "拖动实时调节毛玻璃透光程度（值越低越透明）",
+                            "Drag to tune frosted glass live (lower is more transparent)",
+                        )
+                    }),
+                    opacity_control,
+                    reduced,
                     false,
                     cx,
                 ),
@@ -380,7 +448,7 @@ impl Render for SettingsView {
                 ),
                 Self::setting_row(
                     IconName::AppWindowMac,
-                    rgb(0x30b0c7),
+                    rgb(0x34c759),
                     l(
                         "最小化到菜单栏后隐藏 Dock 图标",
                         "Hide Dock icon when minimized to menu bar",
@@ -684,27 +752,13 @@ impl Render for SettingsView {
                                                     .text_xs()
                                                     .text_color(cx.theme().muted_foreground)
                                                     .child(l(
-                                                        "外观、语言、命令行工具与自动更新",
-                                                        "Appearance, language, CLI tool, and updates",
+                                                        "外观、透明度、语言、命令行工具与自动更新",
+                                                        "Appearance, opacity, language, CLI tool, and updates",
                                                     )),
                                             ),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .px(px(9.))
-                                    .py(px(3.5))
-                                    .rounded_full()
-                                    .bg(if dark {
-                                        white().opacity(0.08)
-                                    } else {
-                                        black().opacity(0.055)
-                                    })
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("v{current}")),
-                            ),
+                            .child(meta_pill(format!("v{current}"), cx)),
                     )
                     .children(sections),
             )

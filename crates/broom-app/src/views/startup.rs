@@ -19,7 +19,10 @@ use disk_core::fmt::{l, tilde};
 use disk_core::startup::{StartupGroup, StartupItem, StartupStatus};
 
 use crate::app_model::AppModel;
-use crate::views::components::{card_surface, glass_border_color, icon_px};
+use crate::views::components::{
+    card_surface, glass_batch_bar_bg, glass_border_color, glass_row_hover_bg, icon_px,
+    recessed_well, tabular_div,
+};
 use crate::views::thumbnail::app_icon_tile;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +87,7 @@ impl StartupView {
     fn filter_chip(
         id: &'static str,
         label: String,
+        count: Option<usize>,
         active: bool,
         cx: &App,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -91,6 +95,9 @@ impl StartupView {
         let dark = cx.theme().mode.is_dark();
         div()
             .id(id)
+            .flex()
+            .items_center()
+            .gap(px(5.))
             .px(px(9.))
             .py(px(4.))
             .rounded(px(7.))
@@ -112,14 +119,38 @@ impl StartupView {
                 })
             })
             .child(label)
+            .when_some(count, |d, n| {
+                d.child(
+                    tabular_div()
+                        .px(px(5.5))
+                        .py(px(0.5))
+                        .rounded(px(5.))
+                        .bg(if active {
+                            cx.theme().primary.opacity(if dark { 0.26 } else { 0.16 })
+                        } else if dark {
+                            white().opacity(0.09)
+                        } else {
+                            black().opacity(0.055)
+                        })
+                        .text_size(px(10.5))
+                        .line_height(px(14.))
+                        .child(n.to_string()),
+                )
+            })
             .on_click(on_click)
             .into_any_element()
     }
 
-    fn status_pill(status: StartupStatus) -> AnyElement {
+    fn status_pill(status: StartupStatus, dark: bool) -> AnyElement {
         let (bg, fg) = match status {
-            StartupStatus::AllOn => (rgb(0x34c759).opacity(0.16), rgb(0x249c45)),
-            StartupStatus::Partial => (rgb(0xff9f0a).opacity(0.16), rgb(0xc97600)),
+            StartupStatus::AllOn => (
+                rgb(0x34c759).opacity(0.16),
+                if dark { rgb(0x30d158) } else { rgb(0x249c45) },
+            ),
+            StartupStatus::Partial => (
+                rgb(0xff9f0a).opacity(0.16),
+                if dark { rgb(0xff9f0a) } else { rgb(0xc97600) },
+            ),
             StartupStatus::AllOff => (rgb(0x8e8e93).opacity(0.16), rgb(0x8e8e93)),
         };
         div()
@@ -147,11 +178,7 @@ impl StartupView {
         let path_btn = item.path.clone();
         let item_toggle = item.clone();
         let is_login = item.kind.is_login_item();
-        let hover_bg = if dark {
-            white().opacity(0.055)
-        } else {
-            black().opacity(0.035)
-        };
+        let hover_bg = glass_row_hover_bg(cx);
 
         let leading: AnyElement = if is_login {
             app_icon_tile(&item.app_path, &item.label, px(22.), demo)
@@ -276,7 +303,7 @@ impl StartupView {
                             .items_center()
                             .justify_center()
                             .opacity(0.6)
-                            .hover(|d| d.opacity(1.0).bg(cx.theme().accent))
+                            .hover(move |d| d.opacity(1.0).bg(hover_bg))
                             .child(icon_px(
                                 IconName::FolderOpen,
                                 px(14.),
@@ -473,7 +500,7 @@ impl StartupView {
                                             .truncate()
                                             .child(group.title.clone()),
                                     )
-                                    .child(Self::status_pill(status)),
+                                    .child(Self::status_pill(status, dark)),
                             ),
                     )
                     .child(
@@ -506,8 +533,8 @@ impl StartupView {
                                     ),
                             )
                             .child(
-                                div()
-                                    .min_w(px(46.))
+                                tabular_div()
+                                    .min_w(px(50.))
                                     .flex()
                                     .items_center()
                                     .justify_end()
@@ -532,13 +559,13 @@ impl StartupView {
             )
             .when(expanded, |d| {
                 d.child(
-                    div()
-                        .border_t_1()
-                        .border_color(glass_border_color(cx))
-                        .pb(px(6.))
-                        .flex()
-                        .flex_col()
-                        .children(body_rows),
+                    div().px(px(10.)).pb(px(10.)).child(
+                        recessed_well(cx)
+                            .py(px(6.))
+                            .flex()
+                            .flex_col()
+                            .children(body_rows),
+                    ),
                 )
             })
             .into_any_element()
@@ -620,7 +647,6 @@ impl Render for StartupView {
         let all_expanded =
             !visible_ids.is_empty() && visible_ids.iter().all(|id| self.expanded.contains(id));
 
-        let dark = cx.theme().mode.is_dark();
         let cards: Vec<AnyElement> = filtered
             .iter()
             .map(|g| self.render_group_card(g, &busy_ids, demo, cx))
@@ -774,11 +800,7 @@ impl Render for StartupView {
                             .px(px(10.))
                             .py(px(6.))
                             .rounded(px(10.))
-                            .bg(if dark {
-                                rgb(0x252935).opacity(0.55)
-                            } else {
-                                rgb(0xffffff).opacity(0.62)
-                            })
+                            .bg(glass_batch_bar_bg(cx))
                             .border_1()
                             .border_color(glass_border_color(cx))
                             .child(
@@ -788,7 +810,8 @@ impl Render for StartupView {
                                     .gap(px(4.))
                                     .child(Self::filter_chip(
                                         "st-f-all",
-                                        l(&format!("全部 ({total_items})"), &format!("All ({total_items})")),
+                                        l("全部", "All"),
+                                        Some(total_items),
                                         self.filter == Filter::All,
                                         cx,
                                         cx.listener(|this, _, _, cx| {
@@ -798,10 +821,8 @@ impl Render for StartupView {
                                     ))
                                     .child(Self::filter_chip(
                                         "st-f-on",
-                                        l(
-                                            &format!("已开启 ({enabled_items})"),
-                                            &format!("Enabled ({enabled_items})"),
-                                        ),
+                                        l("已开启", "Enabled"),
+                                        Some(enabled_items),
                                         self.filter == Filter::Enabled,
                                         cx,
                                         cx.listener(|this, _, _, cx| {
@@ -811,10 +832,8 @@ impl Render for StartupView {
                                     ))
                                     .child(Self::filter_chip(
                                         "st-f-off",
-                                        l(
-                                            &format!("已关闭 ({})", total_items.saturating_sub(enabled_items)),
-                                            &format!("Disabled ({})", total_items.saturating_sub(enabled_items)),
-                                        ),
+                                        l("已关闭", "Disabled"),
+                                        Some(total_items.saturating_sub(enabled_items)),
                                         self.filter == Filter::Disabled,
                                         cx,
                                         cx.listener(|this, _, _, cx| {
@@ -825,10 +844,8 @@ impl Render for StartupView {
                                     .when(broken_items > 0, |d| {
                                         d.child(Self::filter_chip(
                                             "st-f-broken",
-                                            l(
-                                                &format!("已失效 ({broken_items})"),
-                                                &format!("Broken ({broken_items})"),
-                                            ),
+                                            l("已失效", "Broken"),
+                                            Some(broken_items),
                                             self.filter == Filter::Broken,
                                             cx,
                                             cx.listener(|this, _, _, cx| {
@@ -846,6 +863,7 @@ impl Render for StartupView {
                                     .child(Self::filter_chip(
                                         "st-s-app",
                                         l("按应用", "By App"),
+                                        None,
                                         self.sort_by == SortBy::App,
                                         cx,
                                         cx.listener(|this, _, _, cx| {
@@ -856,6 +874,7 @@ impl Render for StartupView {
                                     .child(Self::filter_chip(
                                         "st-s-status",
                                         l("按状态", "By Status"),
+                                        None,
                                         self.sort_by == SortBy::Status,
                                         cx,
                                         cx.listener(|this, _, _, cx| {
@@ -877,6 +896,7 @@ impl Render for StartupView {
                                         } else {
                                             l("全部展开", "Expand All")
                                         },
+                                        None,
                                         false,
                                         cx,
                                         cx.listener(move |this, _, _, cx| {

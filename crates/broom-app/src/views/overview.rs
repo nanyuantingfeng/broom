@@ -14,8 +14,9 @@ use disk_core::model::ThingKind;
 
 use crate::app_model::{AppModel, Page, Section, kind_color};
 use crate::views::components::{
-    big_number_bytes, capacity_bar, card_surface, icon_px, kind_icon, legend, live_badge, segments,
-    selected_items_list,
+    big_number_bytes, capacity_bar, card_surface, glass_hairline_color, icon_px, kind_icon, legend,
+    live_badge, meta_pill, micro_tile, module_header, module_icon_well, recessed_well, segments,
+    selected_items_list, tabular_div,
 };
 
 pub struct OverviewView {
@@ -119,9 +120,14 @@ impl OverviewView {
 
         let dark = cx.theme().mode.is_dark();
         let hover_bg = if dark {
-            cx.theme().accent
+            white().opacity(0.10)
         } else {
-            cx.theme().muted
+            rgb(0xffffff).opacity(0.84).into()
+        };
+        let hover_border = if dark {
+            white().opacity(0.22)
+        } else {
+            black().opacity(0.11)
         };
 
         card_surface(cx)
@@ -129,10 +135,10 @@ impl OverviewView {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .p(px(18.))
+            .p(px(16.))
             .rounded(px(16.))
             .cursor_pointer()
-            .hover(move |d| d.bg(hover_bg))
+            .hover(move |d| d.bg(hover_bg).border_color(hover_border))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model
                     .update(cx, |m, cx| m.set_page(Page::Section(section), cx));
@@ -141,13 +147,14 @@ impl OverviewView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(icon_px(kind_icon(k), px(16.), color.into()))
+                    .gap(px(9.))
+                    .child(module_icon_well(kind_icon(k), color, cx))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
+                            .truncate()
                             .child(k.title()),
                     )
                     .child(div().ml_auto().child(icon_px(
@@ -157,19 +164,31 @@ impl OverviewView {
                     ))),
             )
             .child(
-                div()
-                    .text_size(px(26.))
-                    .line_height(px(30.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cx.theme().foreground)
-                    .child(headline),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .line_height(px(17.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(subtitle),
+                recessed_well(cx)
+                    .px(px(12.))
+                    .py(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        tabular_div()
+                            .text_size(px(24.))
+                            .line_height(px(28.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().foreground)
+                            .child(headline),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(if selected > 0 {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            })
+                            .child(subtitle),
+                    ),
             )
             .into_any_element()
     }
@@ -264,6 +283,23 @@ impl Render for OverviewView {
         }
 
         let n_items = plan.items.len();
+        let used_pct = if total > 0 {
+            ((used as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let storage_meta = l(
+            &format!("已用 {} / {}", fmt_bytes(used), fmt_bytes(total)),
+            &format!("Used {} / {}", fmt_bytes(used), fmt_bytes(total)),
+        );
+        let reclaim_meta = if n_items == 0 {
+            l("未勾选项目", "None selected")
+        } else {
+            l(
+                &format!("已勾选 {n_items} 项"),
+                &format!("{n_items} selected"),
+            )
+        };
 
         div()
             .size_full()
@@ -273,56 +309,86 @@ impl Render for OverviewView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(26.))
+                    .gap(px(20.))
                     .max_w(px(1080.))
                     .px(px(32.))
-                    .py(px(28.))
-                    // Top free space hero & right-aligned disk summary.
+                    .py(px(24.))
+                    // Top Glass-in-Glass Storage Overview module card.
                     .child(
-                        div()
+                        card_surface(cx)
+                            .rounded(px(18.))
+                            .p(px(18.))
                             .flex()
-                            .items_end()
-                            .justify_between()
-                            .gap_4()
+                            .flex_col()
+                            .gap(px(14.))
+                            .child(module_header(
+                                IconName::HardDrive,
+                                rgb(0x0a84ff),
+                                l("磁盘空间概览", "Storage Overview"),
+                                None,
+                                Some(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(10.))
+                                        .child(badge)
+                                        .child(meta_pill(storage_meta, cx))
+                                        .into_any_element(),
+                                ),
+                                cx,
+                            ))
                             .child(
-                                div()
+                                recessed_well(cx)
+                                    .p(px(18.))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.))
+                                    .gap(px(14.))
                                     .child(
                                         div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(l("可用空间", "Free space")),
+                                            .flex()
+                                            .items_end()
+                                            .justify_between()
+                                            .gap_4()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(4.))
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(l("可用空间", "Free space")),
+                                                    )
+                                                    .child(big_number_bytes(free, px(46.), cx)),
+                                            )
+                                            .child(
+                                                micro_tile(cx)
+                                                    .px(px(14.))
+                                                    .py(px(10.))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .items_end()
+                                                    .gap(px(2.))
+                                                    .child(
+                                                        tabular_div()
+                                                            .text_size(px(19.))
+                                                            .line_height(px(23.))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(format!("{used_pct:.1}%")),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.))
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(l("磁盘已占用", "disk occupied")),
+                                                    ),
+                                            ),
                                     )
-                                    .child(big_number_bytes(free, px(54.), cx)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .gap(px(4.))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(l(
-                                                &format!("磁盘 {}", fmt_bytes(total)),
-                                                &format!("Disk {}", fmt_bytes(total)),
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(l(
-                                                &format!("已用 {}", fmt_bytes(used)),
-                                                &format!("Used {}", fmt_bytes(used)),
-                                            )),
-                                    )
-                                    .child(badge),
+                                    .child(capacity_bar(&segs, total, px(14.), cx))
+                                    .child(legend(&segs, free, cx)),
                             ),
                     )
                     // Full Disk Access banner when needed.
@@ -359,6 +425,7 @@ impl Render for OverviewView {
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w_0()
                                             .flex()
                                             .flex_col()
                                             .gap(px(3.))
@@ -396,188 +463,217 @@ impl Render for OverviewView {
                             )
                         },
                     )
-                    // Stacked capacity bar + flow legend.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.))
-                            .child(capacity_bar(&segs, total, px(16.), cx))
-                            .child(legend(&segs, free, cx)),
-                    )
-                    // Reclaim hero card.
+                    // Reclaim hero Glass-in-Glass module card.
                     .child(
                         card_surface(cx)
                             .flex()
                             .flex_col()
-                            .gap(px(16.))
-                            .p(px(24.))
-                            .rounded(px(20.))
+                            .gap(px(14.))
+                            .p(px(18.))
+                            .rounded(px(18.))
+                            .child(module_header(
+                                IconName::Sparkles,
+                                rgb(0x30d158),
+                                l("还能放心腾出", "Safe to Reclaim"),
+                                Some(l(
+                                    "可再生构建产物与工具自清理缓存，随时可恢复",
+                                    "Rebuildable outputs and tool-managed caches",
+                                )),
+                                Some(meta_pill(reclaim_meta, cx).into_any_element()),
+                                cx,
+                            ))
                             .child(
-                                div()
+                                recessed_well(cx)
+                                    .p(px(18.))
                                     .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_6()
+                                    .flex_col()
+                                    .gap(px(14.))
                                     .child(
                                         div()
-                                            .flex_1()
                                             .flex()
-                                            .flex_col()
-                                            .gap(px(6.))
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_6()
                                             .child(
                                                 div()
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(l("还能放心腾出", "You can safely free")),
-                                            )
-                                            .child(big_number_bytes(plan.freed, px(40.), cx))
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(l(
-                                                        &format!("已经替你勾好 {n_items} 项：都是能重新生成的东西，或者工具自己会清理的缓存。"),
-                                                        &format!("{n_items} items are preselected: all rebuildable, or caches the tools clean themselves."),
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
                                                     .flex()
-                                                    .flex_wrap()
-                                                    .items_center()
-                                                    .gap_x(px(16.))
-                                                    .gap_y(px(6.))
-                                                    .pt(px(4.))
-                                                    .when(n_items > 0, |d| {
-                                                        d.child(
-                                                            div()
-                                                                .id("toggle-picked")
-                                                                .flex()
-                                                                .items_center()
-                                                                .gap(px(4.))
-                                                                .text_xs()
-                                                                .font_weight(FontWeight::MEDIUM)
-                                                                .text_color(cx.theme().primary)
-                                                                .cursor_pointer()
-                                                                .hover(|d| d.opacity(0.8))
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.show_picked = !this.show_picked;
-                                                                    cx.notify();
-                                                                }))
-                                                                .child(if show_picked {
-                                                                    l("收起已选项", "Hide selected items")
-                                                                } else {
-                                                                    l(
-                                                                        &format!("查看这 {n_items} 项"),
-                                                                        &format!("See the {n_items} items"),
-                                                                    )
-                                                                })
-                                                                .child(icon_px(
-                                                                    if show_picked {
-                                                                        IconName::ChevronUp
-                                                                    } else {
-                                                                        IconName::ChevronDown
-                                                                    },
-                                                                    px(13.),
-                                                                    cx.theme().primary,
-                                                                )),
-                                                        )
-                                                    })
-                                                    .when(undecided > 1_000_000_000, |d| {
-                                                        d.child(
-                                                            div()
-                                                                .id("undecided-link")
-                                                                .flex()
-                                                                .items_center()
-                                                                .gap(px(5.))
-                                                                .text_xs()
-                                                                .font_weight(FontWeight::MEDIUM)
-                                                                .text_color(cx.theme().primary)
-                                                                .cursor_pointer()
-                                                                .hover(|d| d.opacity(0.8))
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.model.update(cx, |m, cx| {
-                                                                        m.set_page(
-                                                                            Page::Section(Section::DevCache),
-                                                                            cx,
-                                                                        );
-                                                                    });
-                                                                }))
-                                                                .child(icon_px(
-                                                                    IconName::Hand,
-                                                                    px(13.),
-                                                                    cx.theme().primary,
-                                                                ))
-                                                                .child(l(
-                                                                    &format!("另有 {} 等你决定：模拟器、uv 缓存、大文件、还在用的项目…", fmt_bytes(undecided)),
-                                                                    &format!("{} more awaits your call: simulators, uv cache, large files, active projects…", fmt_bytes(undecided)),
-                                                                )),
-                                                        )
-                                                    }),
+                                                    .flex_col()
+                                                    .gap(px(6.))
+                                                    .child(big_number_bytes(plan.freed, px(38.), cx))
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .line_height(px(18.))
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(if n_items == 0 {
+                                                                l(
+                                                                    "默认不勾选任何项目；可在左侧分类中自由挑选，或用「仅选推荐」快速选中安全缓存。",
+                                                                    "Nothing is selected by default; choose items in any category or use “Safe Only” for safe caches.",
+                                                                )
+                                                            } else {
+                                                                l(
+                                                                    &format!("已勾选 {n_items} 项待清理，确认前可展开列表逐项核对。"),
+                                                                    &format!("{n_items} items selected for cleanup. Expand the list below to review each item."),
+                                                                )
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(
+                                                div().flex_shrink_0().child(
+                                                    Button::new("clean")
+                                                        .primary()
+                                                        .large()
+                                                        .rounded(px(999.))
+                                                        .icon(IconName::Sparkles)
+                                                        .label(l("一键清理", "Clean Up"))
+                                                        .disabled(n_items == 0 || is_busy)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.model.update(cx, |m, cx| {
+                                                                m.confirm_clean_up(None, None, cx);
+                                                            });
+                                                        })),
+                                                ),
                                             ),
                                     )
-                                    .child(
-                                        Button::new("clean")
-                                            .primary()
-                                            .large()
-                                            .rounded(px(999.))
-                                            .icon(IconName::Sparkles)
-                                            .label(l("一键清理", "Clean Up"))
-                                            .disabled(n_items == 0 || is_busy)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.model.update(cx, |m, cx| {
-                                                    m.confirm_clean_up(None, None, cx);
-                                                });
-                                            })),
-                                    ),
-                            )
-                            .when(show_picked && n_items > 0, |d| {
-                                d.child(
-                                    div()
-                                        .border_t_1()
-                                        .border_color(cx.theme().border)
-                                        .pt_3()
-                                        .child(selected_items_list(
-                                            self.model.clone(),
-                                            &plan.items,
-                                            &all_things,
-                                            px(300.),
-                                            cx,
-                                        )),
-                                )
-                            }),
+                                    .when(n_items > 0 || undecided > 1_000_000_000, |d| {
+                                        d.child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap_x(px(16.))
+                                                .gap_y(px(6.))
+                                                .pt(px(10.))
+                                                .border_t_1()
+                                                .border_color(glass_hairline_color(cx))
+                                                .when(n_items > 0, |d| {
+                                                    d.child(
+                                                        div()
+                                                            .id("toggle-picked")
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(4.))
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(cx.theme().primary)
+                                                            .cursor_pointer()
+                                                            .hover(|d| d.opacity(0.8))
+                                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                                this.show_picked = !this.show_picked;
+                                                                cx.notify();
+                                                            }))
+                                                            .child(if show_picked {
+                                                                l("收起已选项", "Hide selected items")
+                                                            } else {
+                                                                l(
+                                                                    &format!("查看这 {n_items} 项"),
+                                                                    &format!("See the {n_items} items"),
+                                                                )
+                                                            })
+                                                            .child(icon_px(
+                                                                if show_picked {
+                                                                    IconName::ChevronUp
+                                                                } else {
+                                                                    IconName::ChevronDown
+                                                                },
+                                                                px(13.),
+                                                                cx.theme().primary,
+                                                            )),
+                                                    )
+                                                })
+                                                .when(undecided > 1_000_000_000, |d| {
+                                                    d.child(
+                                                        div()
+                                                            .id("undecided-link")
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(5.))
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(cx.theme().primary)
+                                                            .cursor_pointer()
+                                                            .hover(|d| d.opacity(0.8))
+                                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                                this.model.update(cx, |m, cx| {
+                                                                    m.set_page(
+                                                                        Page::Section(Section::DevCache),
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            }))
+                                                            .child(icon_px(
+                                                                IconName::Hand,
+                                                                px(13.),
+                                                                cx.theme().primary,
+                                                            ))
+                                                            .child(l(
+                                                                &format!("另有 {} 等你决定：模拟器、uv 缓存、大文件、还在用的项目…", fmt_bytes(undecided)),
+                                                                &format!("{} more awaits your call: simulators, uv cache, large files, active projects…", fmt_bytes(undecided)),
+                                                            )),
+                                                    )
+                                                }),
+                                        )
+                                    })
+                                    .when(show_picked && n_items > 0, |d| {
+                                        d.child(
+                                            div()
+                                                .border_t_1()
+                                                .border_color(glass_hairline_color(cx))
+                                                .pt_3()
+                                                .child(selected_items_list(
+                                                    self.model.clone(),
+                                                    &plan.items,
+                                                    &all_things,
+                                                    px(300.),
+                                                    cx,
+                                                )),
+                                        )
+                                    }),
+                            ),
                     )
                     // 3-column symmetric kind cards grid.
                     .child(div().grid().grid_cols(3).gap(px(14.)).children(cards))
-                    // Honest numbers section.
+                    // Honest numbers Glass-in-Glass module card.
                     .when(!sys_things.is_empty(), |d| {
+                        let sys_count = sys_things.len();
+                        let sys_meta = l(&format!("{sys_count} 项"), &format!("{sys_count} items"));
                         d.child(
-                            div()
+                            card_surface(cx)
+                                .rounded(px(16.))
+                                .p(px(16.))
                                 .flex()
                                 .flex_col()
-                                .gap(px(10.))
-                                .pt_2()
+                                .gap(px(12.))
+                                .child(module_header(
+                                    IconName::Info,
+                                    rgb(0x8e8e93),
+                                    l("账算清楚", "Honest numbers"),
+                                    Some(l(
+                                        "系统卷与 APFS 快照占用明细，避免虚报可清理空间",
+                                        "System volume and APFS snapshot accounting",
+                                    )),
+                                    Some(meta_pill(sys_meta, cx).into_any_element()),
+                                    cx,
+                                ))
                                 .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().foreground)
-                                        .child(l("账算清楚", "Honest numbers")),
-                                )
-                                .child(
-                                    card_surface(cx)
-                                        .rounded(px(14.))
-                                        .p(px(14.))
+                                    recessed_well(cx)
+                                        .p(px(12.))
                                         .flex()
                                         .flex_col()
-                                        .gap(px(10.))
-                                        .children(sys_things.iter().map(|t| {
+                                        .children(sys_things.iter().enumerate().map(|(idx, t)| {
+                                            let last = idx + 1 == sys_count;
                                             div()
                                                 .flex()
                                                 .items_start()
                                                 .gap(px(10.))
+                                                .py(px(8.))
+                                                .px(px(6.))
+                                                .when(!last, |d| {
+                                                    d.border_b_1()
+                                                        .border_color(glass_hairline_color(cx))
+                                                })
                                                 .child(div().pt(px(2.)).child(icon_px(
                                                     IconName::Info,
                                                     px(14.),
@@ -586,6 +682,7 @@ impl Render for OverviewView {
                                                 .child(
                                                     div()
                                                         .flex_1()
+                                                        .min_w_0()
                                                         .flex()
                                                         .flex_col()
                                                         .gap(px(2.))
@@ -593,6 +690,7 @@ impl Render for OverviewView {
                                                             div()
                                                                 .flex()
                                                                 .items_baseline()
+                                                                .justify_between()
                                                                 .gap_2()
                                                                 .child(
                                                                     div()
@@ -603,8 +701,9 @@ impl Render for OverviewView {
                                                                 )
                                                                 .when(t.bytes > 0, |d| {
                                                                     d.child(
-                                                                        div()
+                                                                        tabular_div()
                                                                             .text_xs()
+                                                                            .font_weight(FontWeight::MEDIUM)
                                                                             .text_color(cx.theme().muted_foreground)
                                                                             .child(fmt_bytes(t.bytes)),
                                                                     )
@@ -614,6 +713,7 @@ impl Render for OverviewView {
                                                             d.child(
                                                                 div()
                                                                     .text_xs()
+                                                                    .line_height(px(17.))
                                                                     .text_color(cx.theme().muted_foreground)
                                                                     .child(d2),
                                                             )
