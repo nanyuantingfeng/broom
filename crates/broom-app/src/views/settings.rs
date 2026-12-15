@@ -100,7 +100,7 @@ impl SettingsView {
         };
         div()
             .size(px(28.))
-            .rounded(px(7.5))
+            .rounded(px(crate::views::components::RADIUS_TILE))
             .bg(bg)
             .border_1()
             .border_color(white().opacity(0.22))
@@ -192,8 +192,8 @@ impl SettingsView {
     /// macOS inset-grouped Liquid Glass section card.
     fn group(title: String, rows: Vec<AnyElement>, footer: Option<String>, cx: &App) -> AnyElement {
         card_surface(cx)
-            .rounded(px(16.))
-            .p(px(12.))
+            .rounded(px(crate::views::components::RADIUS_CARD))
+            .p(px(10.))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -721,8 +721,8 @@ impl Render for SettingsView {
                                     .gap(px(12.))
                                     .child(
                                         div()
-                                            .size(px(38.))
-                                            .rounded(px(10.))
+                                            .size(px(36.))
+                                            .rounded(px(crate::views::components::RADIUS_WELL))
                                             .bg(cx.theme().primary.opacity(0.14))
                                             .border_1()
                                             .border_color(cx.theme().primary.opacity(0.24))

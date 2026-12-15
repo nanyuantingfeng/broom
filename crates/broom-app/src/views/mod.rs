@@ -1,5 +1,6 @@
 //! The window: a sidebar of sections and disks, the page on screen, and what covers it.
 
+pub mod agent_sessions;
 pub mod category;
 pub mod clean_run;
 pub mod clean_sheet;

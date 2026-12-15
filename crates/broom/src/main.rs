@@ -18,6 +18,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use disk_core::agent_sessions::{self, AgentKind, SessionEntryKind};
 use disk_core::fastscan::{self, ScanOptions, ScanProgress};
 use disk_core::fmt::{self as f, bytes, l, now, tilde};
 use disk_core::live_index::{CatchUp, DiskWatcher, LiveIndex};
@@ -60,8 +61,8 @@ impl Args {
             let arg = &argv[i];
             if arg.starts_with('-') {
                 let key = arg.trim_matches('-').to_string();
-                let takes_value =
-                    ["threads", "n", "select", "add", "remove", "days"].contains(&key.as_str());
+                let takes_value = ["threads", "n", "select", "add", "remove", "days", "agent"]
+                    .contains(&key.as_str());
                 if takes_value && i + 1 < argv.len() {
                     a.values.insert(key, argv[i + 1].clone());
                     i += 1;
@@ -777,6 +778,7 @@ fn usage() {
       broom reclaim /Volumes/<disk> [--yes]               {}
       broom hibernate <project> [--yes]                   {}
       broom apps                                          {}
+      broom sessions [--agent <id>] [--orphans] [--json]  {}
       broom uninstall <app> [--keep-app] [--yes]          {}
       broom wake <project>                                {}
       broom scan [paths…]                                 {}
@@ -802,6 +804,10 @@ fn usage() {
         ),
         l("让一个项目休眠", "hibernate one project"),
         l("已安装的应用和它们的数据", "installed apps and their data"),
+        l(
+            "归纳本地 AI Agent 会话、孤儿会话与附属缓存",
+            "organize local AI Agent sessions, orphans & companion bloat"
+        ),
         l(
             "卸载应用（或只清它的缓存）",
             "uninstall an app (or clear only its caches)"
@@ -1285,6 +1291,140 @@ fn main() {
                     fmt_count(s.files),
                     s.files as f64 / s.scan_seconds,
                     bytes(tree.unique_total())
+                );
+            }
+        }
+
+        "sessions" => {
+            let agent_filter = match args.value("agent") {
+                Some(raw) => match AgentKind::from_filter(raw) {
+                    Some(k) => Some(k),
+                    None => {
+                        let valid: Vec<&str> = AgentKind::ALL.iter().map(|a| a.id()).collect();
+                        err(&l(
+                            &format!("未知的 Agent：{raw}。可选：{}", valid.join(", ")),
+                            &format!("Unknown agent: {raw}. Valid: {}", valid.join(", ")),
+                        ));
+                        std::process::exit(2);
+                    }
+                },
+                None => None,
+            };
+            let only_orphans = args.has("orphans");
+            let only_companion = args.has("companion");
+            let min_days = args.number("days").filter(|d| *d > 0).map(|d| d as u64);
+            let now_ts = now();
+            let report = agent_sessions::scan(None);
+            let filtered: Vec<&agent_sessions::AgentSessionEntry> = report
+                .entries
+                .iter()
+                .filter(|e| {
+                    if let Some(a) = agent_filter
+                        && e.agent != a
+                    {
+                        return false;
+                    }
+                    if only_orphans && !e.is_orphan() {
+                        return false;
+                    }
+                    if only_companion
+                        && e.entry_kind != SessionEntryKind::Companion
+                        && e.slim_item.is_none()
+                    {
+                        return false;
+                    }
+                    if let Some(days) = min_days
+                        && !e.is_older_than_days(now_ts, days)
+                    {
+                        return false;
+                    }
+                    true
+                })
+                .collect();
+
+            if args.has("json") {
+                let v = serde_json::to_value(&filtered).unwrap_or(serde_json::Value::Null);
+                println!("{}", pretty_sorted(&v));
+                return;
+            }
+
+            let total: u64 = filtered.iter().map(|e| e.bytes).sum();
+            let orphans = filtered.iter().filter(|e| e.is_orphan()).count();
+            let active = filtered.iter().filter(|e| e.is_active).count();
+            println!(
+                "{}",
+                l(
+                    &format!(
+                        "{} 条 AI 会话/附属记录，共 {}（孤儿 {} 条 · 活跃受保护 {} 条）",
+                        filtered.len(),
+                        bytes(total),
+                        orphans,
+                        active
+                    ),
+                    &format!(
+                        "{} AI session/companion entries, {} total ({} orphans · {} active protected)",
+                        filtered.len(),
+                        bytes(total),
+                        orphans,
+                        active
+                    )
+                )
+            );
+            let limit = args.number("n").map(|n| n.max(1) as usize).unwrap_or(50);
+            for e in filtered.iter().take(limit) {
+                let size = bytes(e.bytes);
+                let pad = " ".repeat(9usize.saturating_sub(size.chars().count()));
+                let mut tags = Vec::new();
+                if e.is_active {
+                    tags.push(l("活跃", "active"));
+                }
+                if e.is_orphan() {
+                    tags.push(l("孤儿", "orphan"));
+                }
+                if e.entry_kind == SessionEntryKind::Companion {
+                    tags.push(l("附属", "companion"));
+                } else if e.companion_bytes > 0 {
+                    tags.push(l(
+                        &format!("附件 {}", bytes(e.companion_bytes)),
+                        &format!("uploads {}", bytes(e.companion_bytes)),
+                    ));
+                }
+                let tag_str = if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!("  [{}]", tags.join(", "))
+                };
+                let proj = e
+                    .project_path
+                    .as_deref()
+                    .map(|p| format!("  {}", tilde(p)))
+                    .unwrap_or_default();
+                let when = if e.modified > 0.0 {
+                    format!("  {}", f::ago(Some(e.modified), now_ts))
+                } else {
+                    String::new()
+                };
+                println!(
+                    "  {pad}{size}  [{:<11}] {}{tag_str}{when}{proj}",
+                    e.agent.title(),
+                    e.title
+                );
+            }
+            if filtered.len() > limit {
+                println!(
+                    "  {}",
+                    l(
+                        &format!(
+                            "…其余 {} 条未展开，可加 -n {} 查看",
+                            filtered.len() - limit,
+                            filtered.len()
+                        ),
+                        &format!(
+                            "…{} more omitted; pass -n {} to show all",
+                            filtered.len() - limit,
+                            filtered.len()
+                        )
+                    )
                 );
             }
         }

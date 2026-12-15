@@ -18,6 +18,7 @@ use disk_core::model::ThingKind;
 use crate::app_model::{Alert, AppModel, ForceQuitPrompt, Page, Section, kind_color};
 use crate::preferences::Appearance;
 use crate::updater::Updater;
+use crate::views::agent_sessions::AgentSessionsView;
 use crate::views::category::CategoryView;
 use crate::views::clean_run::CleanRunView;
 use crate::views::clean_sheet::clean_sheet;
@@ -52,6 +53,7 @@ pub struct RootView {
     settings_view: Option<Entity<SettingsView>>,
     startup_view: Option<Entity<StartupView>>,
     system_scan_view: Option<Entity<SystemScanView>>,
+    agent_sessions_view: Option<Entity<AgentSessionsView>>,
 }
 
 struct SidebarRow {
@@ -91,6 +93,7 @@ impl RootView {
             settings_view: None,
             startup_view: None,
             system_scan_view: None,
+            agent_sessions_view: None,
         }
     }
 
@@ -124,6 +127,14 @@ impl RootView {
                 .clone();
             return view.into_any_element();
         }
+        if *page == Page::AgentSessions {
+            let model = self.model.clone();
+            let view = self
+                .agent_sessions_view
+                .get_or_insert_with(|| cx.new(|cx| AgentSessionsView::new(model, window, cx)))
+                .clone();
+            return view.into_any_element();
+        }
         if self.model.read(cx).report.is_none() {
             let model = self.model.clone();
             return div()
@@ -136,7 +147,9 @@ impl RootView {
                 .into_any_element();
         }
         match page {
-            Page::Settings | Page::StartupItems | Page::SystemScan => unreachable!("handled above"),
+            Page::Settings | Page::StartupItems | Page::SystemScan | Page::AgentSessions => {
+                unreachable!("handled above")
+            }
             Page::Section(Section::Overview) => self.overview.clone().into_any_element(),
             Page::Section(Section::Disk) => {
                 let tm = self
@@ -195,6 +208,7 @@ impl RootView {
                 .map(|d| d.read(cx).volume.name.clone())
                 .unwrap_or_else(|| l("外接磁盘", "External Disk")),
             Page::SystemScan => l("系统扫描", "System Scan"),
+            Page::AgentSessions => l("AI 会话", "AI Sessions"),
             Page::StartupItems => l("开机启动项", "Startup Items"),
             Page::Settings => l("设置", "Settings"),
         }
@@ -268,7 +282,7 @@ impl RootView {
             .gap_2()
             .h(px(32.))
             .px(px(10.))
-            .rounded(px(9.))
+            .rounded(px(crate::views::components::RADIUS_TILE))
             .cursor_pointer()
             .when(selected, |d| {
                 d.bg(cx.theme().primary)
@@ -370,6 +384,16 @@ impl RootView {
                 .then(|| fmt_bytes(m.system_scan_reclaimable())),
             busy: m.system_scan_loading,
         };
+        let agent_sessions_row = SidebarRow {
+            id: ElementId::Name("page-AgentSessions".into()),
+            page: Page::AgentSessions,
+            title: l("AI 会话", "AI Sessions"),
+            icon: IconName::Bot,
+            color: Some(rgb(0x8b5cf6)),
+            number: (m.agent_sessions_reclaimable() > 0)
+                .then(|| fmt_bytes(m.agent_sessions_reclaimable())),
+            busy: m.agent_sessions_loading,
+        };
         let startup_row = SidebarRow {
             id: ElementId::Name("page-StartupItems".into()),
             page: Page::StartupItems,
@@ -388,6 +412,7 @@ impl RootView {
         }
         items.push(Self::sidebar_group_label(l("系统工具", "System"), cx));
         items.push(self.render_sidebar_row(system_scan_row, active, cx));
+        items.push(self.render_sidebar_row(agent_sessions_row, active, cx));
         items.push(self.render_sidebar_row(startup_row, active, cx));
         items.push(Self::sidebar_group_label(l("隐私", "Privacy"), cx));
         items.push(self.render_sidebar_row(browser_row, active, cx));
@@ -720,7 +745,7 @@ impl RootView {
                 glass_modal_surface(cx)
                     .w(px(420.))
                     .p_6()
-                    .rounded(px(16.))
+                    .rounded(px(crate::views::components::RADIUS_MODAL))
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -783,7 +808,7 @@ impl RootView {
                 glass_modal_surface(cx)
                     .w(px(440.))
                     .p_6()
-                    .rounded(px(16.))
+                    .rounded(px(crate::views::components::RADIUS_MODAL))
                     .flex()
                     .flex_col()
                     .gap_4()

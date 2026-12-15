@@ -42,7 +42,6 @@ enum SortBy {
 pub struct StartupView {
     pub model: Entity<AppModel>,
     expanded: HashSet<String>,
-    initialized_expand: bool,
     filter: Filter,
     sort_by: SortBy,
     query: String,
@@ -66,7 +65,6 @@ impl StartupView {
         StartupView {
             model,
             expanded: HashSet::new(),
-            initialized_expand: false,
             filter: Filter::All,
             sort_by: SortBy::App,
             query: String::new(),
@@ -456,7 +454,7 @@ impl StartupView {
         }
 
         card_surface(cx)
-            .rounded(px(13.))
+            .rounded(px(crate::views::components::RADIUS_CARD))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -591,13 +589,6 @@ impl Render for StartupView {
                 m.is_demo(),
             )
         };
-
-        if !self.initialized_expand && !all_groups.is_empty() {
-            self.initialized_expand = true;
-            for g in all_groups.iter().take(2) {
-                self.expanded.insert(g.id.clone());
-            }
-        }
 
         let total_items: usize = all_groups.iter().map(|g| g.items.len()).sum();
         let enabled_items: usize = all_groups.iter().map(StartupGroup::enabled_count).sum();
@@ -763,7 +754,7 @@ impl Render for StartupView {
                                 .gap_3()
                                 .px(px(14.))
                                 .py(px(9.))
-                                .rounded(px(10.))
+                                .rounded(px(crate::views::components::RADIUS_WELL))
                                 .bg(rgb(0xff453a).opacity(0.12))
                                 .border_1()
                                 .border_color(rgb(0xff453a).opacity(0.28))
@@ -799,7 +790,7 @@ impl Render for StartupView {
                             .gap_2()
                             .px(px(10.))
                             .py(px(6.))
-                            .rounded(px(10.))
+                            .rounded(px(crate::views::components::RADIUS_WELL))
                             .bg(glass_batch_bar_bg(cx))
                             .border_1()
                             .border_color(glass_border_color(cx))

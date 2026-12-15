@@ -18,8 +18,9 @@ use disk_core::reclaim::Executor;
 
 use crate::app_model::{AppModel, Phase, kind_color};
 use crate::views::components::{
-    amount, big_number_bytes, card_surface, glass_batch_bar_bg, glass_border_color,
-    glass_bottom_bar_bg, glass_hairline_color, glass_row_hover_bg, icon_px, recessed_well,
+    RADIUS_CARD, RADIUS_CHIP, RADIUS_WELL, amount, big_number_bytes, card_surface,
+    glass_batch_bar_bg, glass_border_color, glass_bottom_bar_bg, glass_hairline_color,
+    glass_row_hover_bg, icon_px, kind_icon, meta_pill, module_icon_well, recessed_well,
     selected_items_list, tabular_div, tier_badge,
 };
 use crate::views::thumbnail::{app_icon_tile, file_thumbnail, large_file_icon};
@@ -51,15 +52,6 @@ impl CategoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        let mut expanded = HashSet::new();
-        let n = match kind {
-            ThingKind::Project => 3,
-            ThingKind::LargeFile => 1,
-            _ => 2,
-        };
-        for t in model.read(cx).things_of(kind).into_iter().take(n) {
-            expanded.insert(t.id.clone());
-        }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(l("搜索", "Search")));
         cx.subscribe(&input, |this, input, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -71,7 +63,7 @@ impl CategoryView {
         CategoryView {
             model,
             kind,
-            expanded,
+            expanded: HashSet::new(),
             expanded_app_data: HashSet::new(),
             show_selected_drawer: false,
             sort_by: SortBy::Size,
@@ -210,7 +202,7 @@ impl CategoryView {
                             .child(
                                 div()
                                     .size(px(16.))
-                                    .rounded_full()
+                                    .rounded(px(4.5))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -274,7 +266,7 @@ impl CategoryView {
                         .child(
                             div()
                                 .size(px(16.))
-                                .rounded_full()
+                                .rounded(px(4.5))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -436,8 +428,8 @@ impl CategoryView {
             .gap_2()
             .px(px(10.))
             .py(px(6.))
-            .mb(px(8.))
-            .rounded(px(10.))
+            .mb(px(14.))
+            .rounded(px(RADIUS_WELL))
             .bg(glass_batch_bar_bg(cx))
             .border_1()
             .border_color(glass_border_color(cx))
@@ -566,14 +558,47 @@ impl CategoryView {
             .into_any_element()
     }
 
+    fn tri_checkbox(
+        id: String,
+        all: bool,
+        some: bool,
+        color: Rgba,
+        cx: &App,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        div()
+            .id(ElementId::Name(id.into()))
+            .size(px(18.))
+            .rounded(px(5.))
+            .flex_shrink_0()
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(all || some, |d| d.bg(color))
+            .when(!all && !some, |d| {
+                d.border_1()
+                    .border_color(cx.theme().muted_foreground.opacity(0.45))
+                    .hover(|d| d.border_color(color))
+            })
+            .when(all, |d| d.child(icon_px(IconName::Check, px(11.), white())))
+            .when(some, |d| {
+                d.child(div().w(px(8.)).h(px(2.)).rounded_full().bg(white()))
+            })
+            .on_click(on_click)
+            .into_any_element()
+    }
+
     fn thing_row(
         &self,
         t: &Thing,
         selection: &HashSet<String>,
         demo: bool,
         helper_state: (bool, bool),
+        last: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let dark = cx.theme().mode.is_dark();
         let expanded = self.expanded.contains(&t.id);
         let selectable: Vec<&ReclaimItem> =
             t.items.iter().filter(|i| i.tier < Tier::Guide).collect();
@@ -581,6 +606,11 @@ impl CategoryView {
             .iter()
             .filter(|i| selection.contains(&i.id))
             .count();
+        let sel_bytes: u64 = selectable
+            .iter()
+            .filter(|i| selection.contains(&i.id))
+            .map(|i| i.estimate)
+            .sum();
         let color = kind_color(t.kind);
 
         let subtitle = {
@@ -611,7 +641,7 @@ impl CategoryView {
             {
                 parts.push(d.clone());
             }
-            parts.join("  ·  ")
+            parts.join(" · ")
         };
 
         let detail_pill = t
@@ -625,64 +655,54 @@ impl CategoryView {
             })
             .cloned();
         let reclaim = t.reclaimable();
+        let display_total = if t.kind == ThingKind::AppData {
+            t.bytes
+        } else {
+            reclaim
+        };
         let ids: Vec<String> = selectable.iter().map(|i| i.id.clone()).collect();
         let all_selected = !selectable.is_empty() && selected_count == selectable.len();
         let some_selected = selected_count > 0 && selected_count < selectable.len();
 
         let group_check: AnyElement = if selectable.is_empty() {
             div()
-                .size(px(20.))
+                .size(px(18.))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon_px(IconName::Info, px(15.), rgb(0x30d0c0).into()))
+                .child(icon_px(IconName::Info, px(14.), rgb(0x30d0c0).into()))
                 .into_any_element()
         } else {
             let ids_click = ids.clone();
-            div()
-                .id(ElementId::Name(format!("gcheck-{}", t.id).into()))
-                .size(px(19.))
-                .flex_shrink_0()
-                .rounded_full()
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(all_selected || some_selected, |d| d.bg(color))
-                .when(!all_selected && !some_selected, |d| {
-                    d.border_1()
-                        .border_color(cx.theme().muted_foreground.opacity(0.45))
-                        .hover(|d| d.border_color(color))
-                })
-                .when(all_selected, |d| {
-                    d.child(icon_px(IconName::Check, px(11.), white()))
-                })
-                .when(some_selected, |d| {
-                    d.child(div().w(px(8.)).h(px(2.)).rounded_full().bg(white()))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
+            Self::tri_checkbox(
+                format!("gcheck-{}", t.id),
+                all_selected,
+                some_selected,
+                rgb(0x007aff),
+                cx,
+                cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.model
                         .update(cx, |m, cx| m.set_selected(&ids_click, !all_selected, cx));
-                }))
-                .into_any_element()
+                }),
+            )
         };
 
         let leading_icon: Option<AnyElement> = match t.kind {
-            ThingKind::App => Some(app_icon_tile(&t.path, &t.title, px(26.), demo)),
+            ThingKind::App => Some(app_icon_tile(&t.path, &t.title, px(22.), demo)),
             ThingKind::Browser => {
                 let app_path = t.items.iter().find_map(|i| i.app.clone());
                 let fallback = t.title.split('·').next().map(str::trim).unwrap_or(&t.title);
                 if app_path.is_some() || demo {
-                    Some(app_icon_tile(&app_path, fallback, px(26.), demo))
+                    Some(app_icon_tile(&app_path, fallback, px(22.), demo))
                 } else {
                     Some(
                         div()
-                            .size(px(26.))
+                            .size(px(22.))
                             .flex_shrink_0()
-                            .rounded(px(7.))
-                            .bg(if cx.theme().mode.is_dark() {
+                            .rounded(px(5.5))
+                            .bg(if dark {
                                 white().opacity(0.08)
                             } else {
                                 black().opacity(0.05)
@@ -694,7 +714,7 @@ impl CategoryView {
                             .justify_center()
                             .child(icon_px(
                                 IconName::Globe,
-                                px(15.),
+                                px(13.),
                                 cx.theme().muted_foreground,
                             ))
                             .into_any_element(),
@@ -703,14 +723,14 @@ impl CategoryView {
             }
             ThingKind::LargeFile => Some(
                 div()
-                    .size(px(26.))
+                    .size(px(22.))
                     .flex_shrink_0()
-                    .rounded(px(6.))
+                    .rounded(px(5.5))
                     .bg(color.opacity(0.14))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon_px(large_file_icon(&t.id), px(15.), color.into()))
+                    .child(icon_px(large_file_icon(&t.id), px(13.), color.into()))
                     .into_any_element(),
             ),
             _ => None,
@@ -724,119 +744,96 @@ impl CategoryView {
             .id(ElementId::Name(format!("thing-{}", t.id).into()))
             .flex()
             .items_center()
-            .gap(px(10.))
-            .px(px(10.))
-            .py(px(10.))
-            .rounded(px(10.))
+            .justify_between()
+            .gap_3()
+            .px(px(16.))
+            .py(px(11.))
             .cursor_pointer()
-            .hover(move |d| d.bg(row_hover))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_expand(&id_expand, cx)))
-            .child(icon_px(
-                if expanded {
-                    IconName::ChevronDown
+            .hover(move |d| {
+                d.bg(if dark {
+                    white().opacity(0.04)
                 } else {
-                    IconName::ChevronRight
-                },
-                px(14.),
-                cx.theme().muted_foreground.opacity(0.75),
-            ))
-            .child(group_check)
-            .when_some(leading_icon, |d, ic| d.child(ic))
+                    black().opacity(0.025)
+                })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_expand(&id_expand, cx)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap(px(2.))
+                    .items_center()
+                    .gap(px(10.))
+                    .child(group_check)
+                    .when_some(leading_icon, |d, ic| d.child(ic))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
-                            .items_center()
-                            .gap(px(8.))
+                            .items_baseline()
+                            .gap(px(10.))
+                            .overflow_hidden()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(cx.theme().foreground)
-                                    .truncate()
+                                    .whitespace_nowrap()
                                     .child(t.title.clone()),
                             )
                             .when_some(detail_pill, |d, pill| {
                                 d.child(
                                     div()
-                                        .text_size(px(11.))
-                                        .line_height(px(15.))
+                                        .text_size(px(10.5))
+                                        .line_height(px(14.))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .px(px(7.))
+                                        .px(px(6.))
                                         .py(px(1.))
-                                        .rounded_full()
-                                        .bg(rgb(0x5e5ce6).opacity(0.14))
+                                        .rounded(px(5.))
+                                        .bg(rgb(0x5e5ce6).opacity(if dark { 0.20 } else { 0.12 }))
                                         .text_color(rgb(0x5e5ce6))
                                         .flex_shrink_0()
                                         .child(pill),
                                 )
+                            })
+                            .when(!subtitle.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .truncate()
+                                        .child(subtitle),
+                                )
                             }),
-                    )
-                    .when(!subtitle.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .truncate()
-                                .child(subtitle),
-                        )
-                    }),
+                    ),
             )
-            .when_some(reveal_path, |d, p| {
-                d.child(
-                    div()
-                        .id(ElementId::Name(format!("rev-t-{}", t.id).into()))
-                        .size(px(26.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .opacity(0.55)
-                        .hover(move |d| d.opacity(1.0).bg(row_hover))
-                        .child(icon_px(
-                            IconName::FolderOpen,
-                            px(14.),
-                            cx.theme().muted_foreground,
-                        ))
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            crate::platform::reveal_in_finder(&p);
-                        }),
-                )
-            })
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .items_end()
+                    .items_center()
+                    .gap(px(10.))
                     .flex_shrink_0()
-                    .min_w(px(76.))
-                    .child(
-                        tabular_div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().foreground)
-                            .child(fmt_bytes(if t.kind == ThingKind::AppData {
-                                t.bytes
-                            } else {
-                                reclaim
-                            })),
-                    )
+                    .when(sel_bytes > 0 && sel_bytes < display_total, |d| {
+                        d.child(
+                            tabular_div()
+                                .text_size(px(11.5))
+                                .text_color(cx.theme().primary)
+                                .child(l(
+                                    &format!("已选 {}", fmt_bytes(sel_bytes)),
+                                    &format!("{} selected", fmt_bytes(sel_bytes)),
+                                )),
+                        )
+                    })
                     .when(
-                        t.kind != ThingKind::AppData
+                        sel_bytes == 0
+                            && t.kind != ThingKind::AppData
                             && t.kind != ThingKind::LargeFile
                             && t.bytes != reclaim,
                         |d| {
                             d.child(
                                 tabular_div()
-                                    .text_size(px(11.))
+                                    .text_size(px(11.5))
                                     .text_color(cx.theme().muted_foreground)
                                     .child(l(
                                         &format!("占用 {}", fmt_bytes(t.bytes)),
@@ -844,21 +841,62 @@ impl CategoryView {
                                     )),
                             )
                         },
-                    ),
+                    )
+                    .when_some(reveal_path, |d, p| {
+                        d.child(
+                            div()
+                                .id(ElementId::Name(format!("rev-t-{}", t.id).into()))
+                                .size(px(24.))
+                                .rounded(px(RADIUS_CHIP))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .opacity(0.55)
+                                .hover(move |d| d.opacity(1.0).bg(row_hover))
+                                .child(icon_px(
+                                    IconName::FolderOpen,
+                                    px(13.),
+                                    cx.theme().muted_foreground,
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    crate::platform::reveal_in_finder(&p);
+                                }),
+                        )
+                    })
+                    .child(
+                        tabular_div()
+                            .min_w(px(64.))
+                            .text_right()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child(fmt_bytes(display_total)),
+                    )
+                    .child(icon_px(
+                        if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        },
+                        px(14.),
+                        cx.theme().muted_foreground,
+                    )),
             );
 
-        let mut children: Vec<AnyElement> = vec![header_row.into_any_element()];
+        let mut leaves: Vec<AnyElement> = Vec::new();
         if expanded {
             if (t.kind == ThingKind::AppData || t.kind == ThingKind::DevCache)
                 && let Some(d) = &t.detail
             {
-                children.push(
+                leaves.push(
                     div()
-                        .pl(px(52.))
-                        .pr(px(12.))
-                        .pb(px(8.))
-                        .text_sm()
-                        .line_height(px(20.))
+                        .pl(px(46.))
+                        .pr(px(16.))
+                        .pb(px(6.))
+                        .text_xs()
+                        .line_height(px(18.))
                         .text_color(cx.theme().muted_foreground)
                         .child(d.clone())
                         .into_any_element(),
@@ -867,7 +905,7 @@ impl CategoryView {
             if t.kind != ThingKind::AppData {
                 let lf_icon = (t.kind == ThingKind::LargeFile).then(|| large_file_icon(&t.id));
                 for item in &t.items {
-                    children.push(self.item_row(item, selection, lf_icon, demo, helper_state, cx));
+                    leaves.push(self.item_row(item, selection, lf_icon, demo, helper_state, cx));
                 }
             }
         }
@@ -875,10 +913,13 @@ impl CategoryView {
         div()
             .flex()
             .flex_col()
-            .pb(if expanded { px(6.) } else { px(0.) })
-            .border_b_1()
-            .border_color(glass_hairline_color(cx))
-            .children(children)
+            .when(!last, |d| {
+                d.border_b_1().border_color(glass_hairline_color(cx))
+            })
+            .child(header_row)
+            .when(expanded && !leaves.is_empty(), |d| {
+                d.child(div().pb(px(6.)).flex().flex_col().children(leaves))
+            })
             .into_any_element()
     }
 
@@ -997,12 +1038,13 @@ impl CategoryView {
         div()
             .id(ElementId::Name(format!("item-{}", item.id).into()))
             .flex()
-            .items_start()
-            .gap(px(10.))
-            .pl(px(52.))
-            .pr(px(10.))
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .pl(px(46.))
+            .pr(px(16.))
             .py(px(7.))
-            .rounded(px(8.))
+            .rounded(px(7.))
             .when(!is_guide, |d| {
                 d.cursor_pointer()
                     .hover(move |d| d.bg(item_hover))
@@ -1010,121 +1052,140 @@ impl CategoryView {
                         this.model.update(cx, |m, cx| m.toggle(&toggle_item, cx));
                     }))
             })
-            // Checkbox indicator (hidden spacer for Guide items).
-            .child(
-                div()
-                    .mt(px(2.))
-                    .size(px(16.))
-                    .flex_shrink_0()
-                    .rounded(px(4.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(!is_guide && on, |d| {
-                        d.bg(cx.theme().primary).child(icon_px(
-                            IconName::Check,
-                            px(11.),
-                            cx.theme().primary_foreground,
-                        ))
-                    })
-                    .when(!is_guide && !on, |d| {
-                        d.border_1()
-                            .border_color(cx.theme().muted_foreground.opacity(0.45))
-                    }),
-            )
-            // Optional large-file thumbnail.
-            .when_some(lf_icon, |d, ic| {
-                d.child(file_thumbnail(
-                    &item.path,
-                    px(32.),
-                    ic,
-                    kind_color(ThingKind::LargeFile),
-                ))
-            })
-            // Label, tier pill, reason, path, app data paths, warnings.
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap(px(3.))
+                    .items_start()
+                    .gap(px(10.))
+                    // Checkbox indicator (18×18 rounded(5), matching SystemScan leaf rows).
+                    .child(
+                        div().pt(px(1.)).child(
+                            div()
+                                .size(px(18.))
+                                .flex_shrink_0()
+                                .rounded(px(5.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(!is_guide && on, |d| {
+                                    d.bg(rgb(0x007aff)).child(icon_px(
+                                        IconName::Check,
+                                        px(11.),
+                                        white(),
+                                    ))
+                                })
+                                .when(!is_guide && !on, |d| {
+                                    d.border_1()
+                                        .border_color(cx.theme().muted_foreground.opacity(0.45))
+                                }),
+                        ),
+                    )
+                    // Optional large-file thumbnail.
+                    .when_some(lf_icon, |d, ic| {
+                        d.child(file_thumbnail(
+                            &item.path,
+                            px(30.),
+                            ic,
+                            kind_color(ThingKind::LargeFile),
+                        ))
+                    })
+                    // Label, tier pill, reason, path, app data paths, warnings.
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
-                            .items_center()
-                            .gap(px(7.))
+                            .flex_col()
+                            .gap(px(2.))
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(item.label.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(cx.theme().foreground)
+                                            .truncate()
+                                            .child(item.label.clone()),
+                                    )
+                                    .child(tier_badge(item.tier)),
                             )
-                            .child(tier_badge(item.tier)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .line_height(px(17.))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{}{restore}", item.reason)),
-                    )
-                    .when_some(item.path.clone().filter(|_| item.app.is_none()), |d, p| {
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .line_height(px(16.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{}{restore}", item.reason)),
+                            )
+                            .when_some(item.path.clone().filter(|_| item.app.is_none()), |d, p| {
+                                d.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground.opacity(0.8))
+                                        .truncate()
+                                        .child(tilde(&p)),
+                                )
+                            })
+                            .when_some(app_data_section, |d, sec| d.child(sec))
+                            .children(warnings.into_iter().map(|w| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .pt(px(1.))
+                                    .child(icon_px(
+                                        IconName::TriangleAlert,
+                                        px(12.),
+                                        rgb(0xff9f0a).into(),
+                                    ))
+                                    .child(
+                                        div().text_size(px(11.)).text_color(rgb(0xff9f0a)).child(w),
+                                    )
+                                    .into_any_element()
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .flex_shrink_0()
+                    .when_some(reveal_path, |d, p| {
                         d.child(
                             div()
-                                .text_size(px(11.))
-                                .text_color(cx.theme().muted_foreground.opacity(0.75))
-                                .truncate()
-                                .child(tilde(&p)),
+                                .id(ElementId::Name(format!("rev-i-{}", item.id).into()))
+                                .size(px(24.))
+                                .rounded(px(RADIUS_CHIP))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.55)
+                                .hover(move |d| d.opacity(1.0).bg(item_hover))
+                                .child(icon_px(
+                                    IconName::FolderOpen,
+                                    px(13.),
+                                    cx.theme().muted_foreground,
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    crate::platform::reveal_in_finder(&p);
+                                }),
                         )
                     })
-                    .when_some(app_data_section, |d, sec| d.child(sec))
-                    .children(warnings.into_iter().map(|w| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .pt(px(1.))
-                            .child(icon_px(
-                                IconName::TriangleAlert,
-                                px(12.),
-                                rgb(0xff9f0a).into(),
-                            ))
-                            .child(div().text_xs().text_color(rgb(0xff9f0a)).child(w))
-                            .into_any_element()
-                    })),
-            )
-            .when_some(reveal_path, |d, p| {
-                d.child(
-                    div()
-                        .id(ElementId::Name(format!("rev-i-{}", item.id).into()))
-                        .size(px(24.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .flex_shrink_0()
-                        .opacity(0.45)
-                        .hover(move |d| d.opacity(1.0).bg(item_hover))
-                        .child(icon_px(
-                            IconName::FolderOpen,
-                            px(13.),
-                            cx.theme().muted_foreground,
-                        ))
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            crate::platform::reveal_in_finder(&p);
-                        }),
-                )
-            })
-            .child(
-                tabular_div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .flex_shrink_0()
-                    .child(amount(item)),
+                    .child(
+                        tabular_div()
+                            .min_w(px(64.))
+                            .text_right()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(amount(item)),
+                    ),
             )
             .into_any_element()
     }
@@ -1251,22 +1312,136 @@ impl Render for CategoryView {
                     .into_any_element(),
             );
         } else {
+            let thing_count = things.len();
             let thing_rows: Vec<AnyElement> = things
                 .iter()
-                .map(|t| self.thing_row(t, &selection, demo, helper_state, cx))
+                .enumerate()
+                .map(|(idx, t)| {
+                    self.thing_row(
+                        t,
+                        &selection,
+                        demo,
+                        helper_state,
+                        idx + 1 == thing_count,
+                        cx,
+                    )
+                })
                 .collect();
+            let accent = kind_color(kind);
+            let selectable_ids: Vec<String> = things
+                .iter()
+                .flat_map(|t| t.items.iter())
+                .filter(|i| i.tier < Tier::Guide)
+                .map(|i| i.id.clone())
+                .collect();
+            let cat_sel_count = selectable_ids
+                .iter()
+                .filter(|id| selection.contains(id.as_str()))
+                .count();
+            let cat_all_sel = !selectable_ids.is_empty() && cat_sel_count == selectable_ids.len();
+            let cat_some_sel = cat_sel_count > 0 && !cat_all_sel;
+            let cat_sel_bytes: u64 = things
+                .iter()
+                .flat_map(|t| t.items.iter())
+                .filter(|i| i.tier < Tier::Guide && selection.contains(&i.id))
+                .map(|i| i.estimate)
+                .sum();
+            let cat_total: u64 = things
+                .iter()
+                .map(|t| {
+                    if kind == ThingKind::AppData {
+                        t.bytes
+                    } else {
+                        t.reclaimable()
+                    }
+                })
+                .sum();
+            let cat_meta = if kind == ThingKind::AppData {
+                l(
+                    &format!("{thing_count} 项 · {}", fmt_bytes(cat_total)),
+                    &format!("{thing_count} items · {}", fmt_bytes(cat_total)),
+                )
+            } else {
+                l(
+                    &format!(
+                        "已选 {} / {}",
+                        fmt_bytes(cat_sel_bytes),
+                        fmt_bytes(cat_total)
+                    ),
+                    &format!("{} / {}", fmt_bytes(cat_sel_bytes), fmt_bytes(cat_total)),
+                )
+            };
+            let allow_header_all = !selectable_ids.is_empty()
+                && !matches!(
+                    kind,
+                    ThingKind::App | ThingKind::Browser | ThingKind::LargeFile
+                );
+            let ids_header_click = selectable_ids.clone();
+
+            rows.push(self.batch_bar(&things, &selection, cx));
             rows.push(
                 card_surface(cx)
-                    .rounded(px(16.))
+                    .rounded(px(RADIUS_CARD))
                     .p(px(12.))
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .child(self.batch_bar(&things, &selection, cx))
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(module_icon_well(kind_icon(kind), accent, cx))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(cx.theme().foreground)
+                                            .child(kind.title()),
+                                    )
+                                    .child(meta_pill(
+                                        l(
+                                            &format!("{thing_count} 项"),
+                                            &format!("{thing_count} items"),
+                                        ),
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(meta_pill(cat_meta, cx))
+                                    .when(allow_header_all, |d| {
+                                        d.child(Self::tri_checkbox(
+                                            format!("cat-cchk-{kind:?}"),
+                                            cat_all_sel,
+                                            cat_some_sel,
+                                            accent,
+                                            cx,
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.model.update(cx, |m, cx| {
+                                                    m.set_selected(
+                                                        &ids_header_click,
+                                                        !cat_all_sel,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        ))
+                                    }),
+                            ),
+                    )
                     .child(
                         recessed_well(cx)
-                            .px(px(6.))
-                            .py(px(4.))
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .children(thing_rows),

@@ -210,8 +210,8 @@ impl TimelineView {
             }));
 
         card_surface(cx)
-            .rounded(px(18.))
-            .p(px(18.))
+            .rounded(px(crate::views::components::RADIUS_CARD))
+            .p(px(16.))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -410,8 +410,8 @@ impl TimelineView {
             }));
 
         card_surface(cx)
-            .rounded(px(18.))
-            .p(px(18.))
+            .rounded(px(crate::views::components::RADIUS_CARD))
+            .p(px(16.))
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -600,8 +600,8 @@ impl TimelineView {
         }
 
         card_surface(cx)
-            .rounded(px(18.))
-            .p(px(18.))
+            .rounded(px(crate::views::components::RADIUS_CARD))
+            .p(px(16.))
             .flex()
             .flex_col()
             .gap(px(12.))

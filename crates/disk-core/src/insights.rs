@@ -53,6 +53,7 @@ impl ActivityIndex {
             home: home.clone(),
         };
         ix.load_agent_dir(&format!("{home}/.claude/projects"), "Claude Code");
+        ix.load_agent_dir(&format!("{home}/.omp/agent/sessions"), "OMP");
         ix.load_agent_dir(&format!("{home}/.pi/agent/sessions"), "pi");
         ix.load_codex(&format!("{home}/.codex/sessions"), now - 400.0 * 86400.0);
         ix.load_fish(&format!("{home}/.local/share/fish/fish_history"));

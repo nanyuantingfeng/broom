@@ -278,7 +278,7 @@ impl TreemapView {
             .p_4()
             .w(px(560.))
             .max_w_full()
-            .rounded(px(14.))
+            .rounded(px(crate::views::components::RADIUS_MODAL))
             .child(
                 div()
                     .mt(px(4.))

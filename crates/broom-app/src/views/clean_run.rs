@@ -245,7 +245,7 @@ impl Render for CleanRunView {
                             .mt(px(22.))
                             .max_w(px(600.))
                             .w_full()
-                            .rounded(px(16.))
+                            .rounded(px(crate::views::components::RADIUS_CARD))
                             .p(px(10.))
                             .child(
                                 recessed_well(cx).overflow_hidden().child(

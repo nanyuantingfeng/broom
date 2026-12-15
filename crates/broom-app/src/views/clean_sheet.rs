@@ -198,7 +198,7 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
         .p(px(24.))
         .w(px(580.))
         .max_w_full()
-        .rounded(px(18.))
+        .rounded(px(crate::views::components::RADIUS_MODAL))
         .child(
             div()
                 .flex()
@@ -275,7 +275,6 @@ pub fn clean_sheet(model: &Entity<AppModel>, cx: &App) -> impl IntoElement {
                         .label(l("清理", "Clean Up"))
                         .on_click(move |_, _, cx| {
                             model.update(cx, |m, cx| {
-                                m.close_confirm(cx);
                                 m.clean(cx);
                             });
                         }),

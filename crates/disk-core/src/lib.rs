@@ -3,6 +3,7 @@
 pub mod fastscan;
 pub mod sys;
 
+pub mod agent_sessions;
 pub mod firmlinks;
 pub mod fmt;
 pub mod foreign_db;

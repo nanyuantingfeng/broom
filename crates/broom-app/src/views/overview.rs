@@ -135,8 +135,8 @@ impl OverviewView {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .p(px(16.))
-            .rounded(px(16.))
+            .p(px(14.))
+            .rounded(px(crate::views::components::RADIUS_CARD))
             .cursor_pointer()
             .hover(move |d| d.bg(hover_bg).border_color(hover_border))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -316,8 +316,8 @@ impl Render for OverviewView {
                     // Top Glass-in-Glass Storage Overview module card.
                     .child(
                         card_surface(cx)
-                            .rounded(px(18.))
-                            .p(px(18.))
+                            .rounded(px(crate::views::components::RADIUS_CARD))
+                            .p(px(16.))
                             .flex()
                             .flex_col()
                             .gap(px(14.))
@@ -402,15 +402,15 @@ impl Render for OverviewView {
                                     .flex()
                                     .items_center()
                                     .gap(px(14.))
-                                    .p(px(16.))
-                                    .rounded(px(14.))
+                                    .p(px(14.))
+                                    .rounded(px(crate::views::components::RADIUS_CARD))
                                     .bg(rgb(0xff9f0a).opacity(0.09))
                                     .border_1()
                                     .border_color(rgb(0xff9f0a).opacity(0.24))
                                     .child(
                                         div()
-                                            .size(px(36.))
-                                            .rounded(px(10.))
+                                            .size(px(34.))
+                                            .rounded(px(crate::views::components::RADIUS_WELL))
                                             .bg(rgb(0xff9f0a).opacity(0.14))
                                             .flex()
                                             .items_center()
@@ -469,8 +469,8 @@ impl Render for OverviewView {
                             .flex()
                             .flex_col()
                             .gap(px(14.))
-                            .p(px(18.))
-                            .rounded(px(18.))
+                            .p(px(16.))
+                            .rounded(px(crate::views::components::RADIUS_CARD))
                             .child(module_header(
                                 IconName::Sparkles,
                                 rgb(0x30d158),
@@ -641,8 +641,8 @@ impl Render for OverviewView {
                         let sys_meta = l(&format!("{sys_count} 项"), &format!("{sys_count} items"));
                         d.child(
                             card_surface(cx)
-                                .rounded(px(16.))
-                                .p(px(16.))
+                                .rounded(px(crate::views::components::RADIUS_CARD))
+                                .p(px(14.))
                                 .flex()
                                 .flex_col()
                                 .gap(px(12.))

@@ -311,13 +311,20 @@ pub fn card_surface(cx: &App) -> Div {
         .shadow_xs()
 }
 
+/// Unified macOS precision desktop corner-radius scale (concentric & taut).
+pub const RADIUS_MODAL: f32 = 12.0;
+pub const RADIUS_CARD: f32 = 10.0;
+pub const RADIUS_WELL: f32 = 8.0;
+pub const RADIUS_TILE: f32 = 7.0;
+pub const RADIUS_CHIP: f32 = 6.0;
+
 /// L3 Inner Recessed Glass Well (Glass-in-Glass): carved-in basin nested inside `card_surface`.
 pub fn recessed_well(cx: &App) -> Div {
     let dark = cx.theme().mode.is_dark();
     let solid = is_solid_surface();
     let dark_alpha = (0.03 + crate::preferences::WindowOpacity::optical() * 0.44).clamp(0.04, 0.48);
     div()
-        .rounded(px(12.))
+        .rounded(px(RADIUS_WELL))
         .bg(if dark {
             if solid {
                 rgb(0x101218).into()
@@ -343,7 +350,7 @@ pub fn micro_tile(cx: &App) -> Div {
     let light_alpha =
         (0.12 + crate::preferences::WindowOpacity::optical() * 0.80).clamp(0.12, 0.92);
     div()
-        .rounded(px(10.))
+        .rounded(px(RADIUS_TILE))
         .bg(if dark {
             white().opacity(0.065)
         } else {
@@ -361,9 +368,9 @@ pub fn micro_tile(cx: &App) -> Div {
 pub fn meta_pill(text: String, cx: &App) -> impl IntoElement {
     let dark = cx.theme().mode.is_dark();
     tabular_div()
-        .px(px(9.))
-        .py(px(3.))
-        .rounded(px(7.))
+        .px(px(8.))
+        .py(px(2.5))
+        .rounded(px(RADIUS_CHIP))
         .bg(if dark {
             white().opacity(0.08)
         } else {
@@ -388,7 +395,7 @@ pub fn module_icon_well(icon: IconName, tint: Rgba, cx: &App) -> impl IntoElemen
     let dark = cx.theme().mode.is_dark();
     div()
         .size(px(26.))
-        .rounded(px(8.))
+        .rounded(px(RADIUS_CHIP))
         .bg(tint.opacity(if dark { 0.16 } else { 0.12 }))
         .border_1()
         .border_color(tint.opacity(if dark { 0.28 } else { 0.20 }))
@@ -521,7 +528,7 @@ pub fn segmented_track(items: Vec<AnyElement>, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .p(px(2.5))
-        .rounded(px(8.5))
+        .rounded(px(RADIUS_TILE))
         .bg(if dark {
             white().opacity(0.07)
         } else {
@@ -558,7 +565,7 @@ pub fn segmented_item(
         })
         .px(px(11.))
         .py(px(4.5))
-        .rounded(px(6.5))
+        .rounded(px(5.5))
         .cursor_pointer()
         .when(picked, |d| {
             d.bg(if dark {
@@ -788,7 +795,7 @@ pub fn first_scan_view(m: &AppModel, cx: &App) -> impl IntoElement {
         .child(
             div()
                 .size(px(72.))
-                .rounded(px(20.))
+                .rounded(px(14.))
                 .bg(cx.theme().primary.opacity(0.12))
                 .border_1()
                 .border_color(cx.theme().primary.opacity(0.22))

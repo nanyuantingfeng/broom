@@ -137,7 +137,7 @@ impl ExternalDiskView {
             .gap(px(10.))
             .px(px(10.))
             .py(px(10.))
-            .rounded(px(10.))
+            .rounded(px(crate::views::components::RADIUS_TILE))
             .cursor_pointer()
             .hover(move |d| d.bg(row_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -675,7 +675,7 @@ impl Render for ExternalDiskView {
                         .px(px(10.))
                         .py(px(6.))
                         .mt(px(4.))
-                        .rounded(px(10.))
+                        .rounded(px(crate::views::components::RADIUS_WELL))
                         .bg(glass_batch_bar_bg(cx))
                         .border_1()
                         .border_color(glass_border_color(cx))
@@ -728,8 +728,8 @@ impl Render for ExternalDiskView {
                     rows.push(
                         card_surface(cx)
                             .mt(px(12.))
-                            .rounded(px(16.))
-                            .p(px(14.))
+                            .rounded(px(crate::views::components::RADIUS_CARD))
+                            .p(px(12.))
                             .flex()
                             .flex_col()
                             .gap(px(10.))

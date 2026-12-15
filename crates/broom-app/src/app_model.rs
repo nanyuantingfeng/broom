@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use disk_core::agent_sessions::{
+    self, AgentKind, AgentSessionEntry, AgentSessionsReport, SessionEntryKind,
+};
 use disk_core::fastscan::ScanOptions;
 use disk_core::fmt::{self as fmtx, now};
 use disk_core::live_index::{DiskWatcher, LiveIndex, Mode};
@@ -89,6 +92,8 @@ pub enum Page {
     Disk(String),
     /// Structured System Junk Scan (system caches/logs, per-app caches/logs, internet junk).
     SystemScan,
+    /// AI Agent Sessions organizer & cleanup (Claude Code, Codex, Antigravity, Cursor, etc.).
+    AgentSessions,
     /// macOS Startup & Login Items manager.
     StartupItems,
     /// In-window Settings page rendered in the main body area.
@@ -450,7 +455,11 @@ pub struct AppModel {
     pub system_scan: Option<SystemScanReport>,
     pub system_scan_loading: bool,
     pub system_scan_selection: HashSet<String>,
-    /// When confirming/running a System Scan cleanup instead of a disk category plan.
+    /// AI Agent sessions organizer & cleanup report.
+    pub agent_sessions: Option<AgentSessionsReport>,
+    pub agent_sessions_loading: bool,
+    pub agent_sessions_selection: HashSet<String>,
+    /// When confirming/running a System Scan or Agent Sessions cleanup instead of a disk category plan.
     pub clean_custom_items: Option<Vec<ReclaimItem>>,
 
     /// `--demo`: made-up data; nothing is read from or written to the disk.
@@ -485,6 +494,7 @@ pub struct AppModel {
     external_scan_tasks: HashMap<String, Task<()>>,
     startup_task: Option<Task<()>>,
     system_scan_task: Option<Task<()>>,
+    agent_sessions_task: Option<Task<()>>,
     pub(crate) snapshot_task: Option<Task<()>>,
     force_quit_answer: Option<std::sync::mpsc::Sender<bool>>,
     /// Set at the end of a step: recognize again, in the background (1) or up front (0).
@@ -507,6 +517,11 @@ impl AppModel {
             }
             Page::SystemScan if self.system_scan.is_none() && !self.system_scan_loading => {
                 self.run_system_scan(cx);
+            }
+            Page::AgentSessions
+                if self.agent_sessions.is_none() && !self.agent_sessions_loading =>
+            {
+                self.run_agent_sessions_scan(cx);
             }
             _ => {}
         }
@@ -663,6 +678,35 @@ impl AppModel {
         cx.notify();
     }
 
+    /// Opens the Clean Up confirmation sheet for the currently selected AI Agent Sessions items.
+    pub fn confirm_agent_sessions_clean(&mut self, cx: &mut Context<Self>) {
+        let Some(report) = &self.agent_sessions else {
+            return;
+        };
+        // Avoid cleaning both a whole session AND its inner `slim_item` at the same time.
+        let mut items: Vec<ReclaimItem> = Vec::new();
+        for e in &report.entries {
+            if e.is_active {
+                continue;
+            }
+            if self.agent_sessions_selection.contains(&e.item.id) {
+                items.push(e.item.clone());
+            } else if let Some(slim) = &e.slim_item
+                && self.agent_sessions_selection.contains(&slim.id)
+            {
+                items.push(slim.clone());
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+        self.clean_disk = None;
+        self.clean_focus = None;
+        self.clean_custom_items = Some(items);
+        self.confirming = true;
+        cx.notify();
+    }
+
     pub fn close_confirm(&mut self, cx: &mut Context<Self>) {
         self.confirming = false;
         self.clean_focus = None;
@@ -799,6 +843,7 @@ impl AppModel {
         match &self.page {
             Page::StartupItems => self.refresh_startup_items(cx),
             Page::SystemScan => self.run_system_scan(cx),
+            Page::AgentSessions => self.run_agent_sessions_scan(cx),
             _ => {
                 if let Some(d) = self.current_disk(cx) {
                     self.scan_external(&d, true, cx);
@@ -1002,6 +1047,55 @@ impl AppModel {
         }));
     }
 
+    // ---- AI Agent sessions organizer
+
+    pub fn agent_sessions_reclaimable(&self) -> u64 {
+        self.agent_sessions
+            .as_ref()
+            .map_or(0, AgentSessionsReport::total_bytes)
+    }
+
+    pub fn apply_agent_sessions_selection(
+        &mut self,
+        select: &[String],
+        deselect: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        for id in select {
+            self.agent_sessions_selection.insert(id.clone());
+        }
+        for id in deselect {
+            self.agent_sessions_selection.remove(id);
+        }
+        cx.notify();
+    }
+
+    pub fn run_agent_sessions_scan(&mut self, cx: &mut Context<Self>) {
+        if self.demo.is_some() {
+            let report = demo_agent_sessions();
+            self.agent_sessions_selection.clear();
+            self.agent_sessions = Some(report);
+            self.agent_sessions_loading = false;
+            cx.notify();
+            return;
+        }
+        self.agent_sessions_loading = true;
+        cx.notify();
+        let tree = self.tree.clone();
+        self.agent_sessions_task = Some(cx.spawn(async move |this, cx| {
+            let report = cx
+                .background_spawn(async move { agent_sessions::scan(tree.as_deref()) })
+                .await;
+            this.update(cx, |m, cx| {
+                m.agent_sessions_selection.clear();
+                m.agent_sessions = Some(report);
+                m.agent_sessions_loading = false;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// The answer to the message box on screen.
     pub fn answer_alert(&mut self, button: usize, cx: &mut Context<Self>) {
         let action = self
@@ -1038,6 +1132,7 @@ impl AppModel {
             let saved_page = self.page.clone();
             let had_startup = !self.startup_groups.is_empty();
             let had_sys_scan = self.system_scan.is_some();
+            let had_agent_sessions = self.agent_sessions.is_some();
             self.start_demo(cx);
             self.page = saved_page;
             if had_startup {
@@ -1047,6 +1142,11 @@ impl AppModel {
                 let report = demo_system_scan();
                 self.system_scan_selection.clear();
                 self.system_scan = Some(report);
+            }
+            if had_agent_sessions {
+                let report = demo_agent_sessions();
+                self.agent_sessions_selection.clear();
+                self.agent_sessions = Some(report);
             }
             cx.notify();
             return;
@@ -1059,6 +1159,9 @@ impl AppModel {
         }
         if self.system_scan.is_some() && !self.system_scan_loading {
             self.run_system_scan(cx);
+        }
+        if self.agent_sessions.is_some() && !self.agent_sessions_loading {
+            self.run_agent_sessions_scan(cx);
         }
         if !self.startup_groups.is_empty() && !self.startup_loading {
             self.refresh_startup_items(cx);
@@ -1173,6 +1276,9 @@ impl AppModel {
             system_scan: None,
             system_scan_loading: false,
             system_scan_selection: HashSet::new(),
+            agent_sessions: None,
+            agent_sessions_loading: false,
+            agent_sessions_selection: HashSet::new(),
             clean_custom_items: None,
             demo: None,
             base_report: None,
@@ -1197,6 +1303,7 @@ impl AppModel {
             external_scan_tasks: HashMap::new(),
             startup_task: None,
             system_scan_task: None,
+            agent_sessions_task: None,
             snapshot_task: None,
             force_quit_answer: None,
             recognize_again: None,
@@ -2081,6 +2188,9 @@ impl AppModel {
             },
         };
         if items.is_empty() {
+            self.confirming = false;
+            self.clean_focus = None;
+            cx.notify();
             return;
         }
         let disk_name = disk.as_ref().map(|d| d.read(cx).volume.name.clone());
@@ -2088,6 +2198,7 @@ impl AppModel {
         self.clean_run_settled = false;
         self.clean_run = Some(run);
         self.confirming = false;
+        self.clean_focus = None;
         // Every run has its own stop switch; a cancelled one never leaks into the next.
         let stop = Arc::new(AtomicBool::new(false));
         self.clean_cancel = Arc::clone(&stop);
@@ -2227,7 +2338,7 @@ impl AppModel {
                     this.update(cx, |m, cx| m.scan_external(&d, false, cx)).ok();
                 }
             } else if is_custom {
-                // Drop cleaned items from the System Scan report & selection right away.
+                // Drop cleaned items from System Scan & Agent Sessions reports right away.
                 this.update(cx, |m, cx| {
                     if let Some(report) = &mut m.system_scan {
                         for cat in &mut report.categories {
@@ -2238,6 +2349,11 @@ impl AppModel {
                         }
                     }
                     m.system_scan_selection.retain(|id| !done_ids.contains(id));
+                    if let Some(report) = &mut m.agent_sessions {
+                        report.prune_done(&done_ids);
+                    }
+                    m.agent_sessions_selection
+                        .retain(|id| !done_ids.contains(id));
                     m.volume = VolumeInfo::of(firmlinks::DATA_ROOT);
                     cx.notify();
                 })
@@ -2457,6 +2573,10 @@ impl AppModel {
                     }
                 }
                 m.system_scan_selection.retain(|id| !ids.contains(id));
+                if let Some(report) = &mut m.agent_sessions {
+                    report.prune_done(&ids);
+                }
+                m.agent_sessions_selection.retain(|id| !ids.contains(id));
                 m.volume.free += freed;
             } else if let Some(d) = &m.clean_disk {
                 d.update(cx, |disk, cx| {
@@ -2896,6 +3016,267 @@ fn demo_system_scan() -> SystemScanReport {
                     },
                 ],
             },
+        ],
+    }
+}
+
+fn demo_agent_sessions() -> AgentSessionsReport {
+    let now_ts = now();
+    let home = paths::home_dir();
+    let day = 86_400.0;
+
+    let mk_session = |id: &str,
+                      agent: AgentKind,
+                      title: String,
+                      subtitle: Option<String>,
+                      path: String,
+                      project_path: Option<String>,
+                      project_exists: Option<bool>,
+                      bytes: u64,
+                      companion_bytes: u64,
+                      age_secs: f64,
+                      is_active: bool| {
+        let item = ReclaimItem::new(
+            id,
+            title.clone(),
+            Some(path.clone()),
+            bytes,
+            Some(bytes),
+            Tier::Yours,
+            ReclaimAction::Trash { path: path.clone() },
+            None,
+            fmtx::l(
+                "演示会话记录（移入废纸篓可还原）",
+                "Demo session (recoverable from Trash)",
+            ),
+            false,
+        );
+        let slim_item = (companion_bytes > 0).then(|| {
+            ReclaimItem::new(
+                format!("{id}:slim"),
+                fmtx::l(
+                    &format!("{title}（仅清截图/临时文件）"),
+                    &format!("{title} (uploads & scratch only)"),
+                ),
+                Some(path),
+                companion_bytes,
+                Some(companion_bytes),
+                Tier::Regenerable,
+                ReclaimAction::Trash {
+                    path: format!("{home}/.gemini/antigravity-cli/brain/demo/.user_uploaded"),
+                },
+                None,
+                fmtx::l(
+                    "仅清理上传附件与临时草稿，保留完整对话记录",
+                    "Clears uploads and scratch while keeping the transcript",
+                ),
+                false,
+            )
+        });
+        AgentSessionEntry {
+            id: id.into(),
+            agent,
+            entry_kind: SessionEntryKind::Session,
+            title,
+            subtitle,
+            project_path,
+            project_exists,
+            bytes,
+            companion_bytes,
+            modified: now_ts - age_secs,
+            is_active,
+            item,
+            slim_item,
+        }
+    };
+
+    let mk_companion =
+        |id: &str, agent: AgentKind, title: String, path: String, bytes: u64, age_secs: f64| {
+            let item = ReclaimItem::new(
+                id,
+                title.clone(),
+                Some(path.clone()),
+                bytes,
+                Some(bytes),
+                Tier::Regenerable,
+                ReclaimAction::Trash { path },
+                None,
+                fmtx::l(
+                    "附属日志与快照，清理不影响对话记录和配置",
+                    "Auxiliary logs & snapshots; safe without losing settings",
+                ),
+                false,
+            );
+            AgentSessionEntry {
+                id: id.into(),
+                agent,
+                entry_kind: SessionEntryKind::Companion,
+                title,
+                subtitle: Some(fmtx::l("附属瘦身项", "Companion bloat")),
+                project_path: None,
+                project_exists: None,
+                bytes,
+                companion_bytes: bytes,
+                modified: now_ts - age_secs,
+                is_active: false,
+                item,
+                slim_item: None,
+            }
+        };
+
+    AgentSessionsReport {
+        created_at: now_ts,
+        entries: vec![
+            mk_session(
+                "demo-ag-1",
+                AgentKind::Antigravity,
+                fmtx::l(
+                    "Liquid Glass 桌面界面与毛玻璃重构",
+                    "Liquid Glass desktop UI redesign",
+                ),
+                Some("Antigravity CLI".into()),
+                format!("{home}/.gemini/antigravity-cli/brain/demo-live-01"),
+                Some(format!("{home}/Repositories/broom")),
+                Some(true),
+                68_400_000,
+                42_100_000,
+                180.0,
+                true,
+            ),
+            mk_session(
+                "demo-ag-2",
+                AgentKind::Antigravity,
+                fmtx::l(
+                    "分析 14 张界面截图并导出设计规范",
+                    "Analyze 14 UI screenshots & export tokens",
+                ),
+                Some("Antigravity CLI".into()),
+                format!("{home}/.gemini/antigravity-cli/brain/demo-big-02"),
+                Some(format!("{home}/Repositories/broom")),
+                Some(true),
+                124_000_000,
+                96_500_000,
+                14.0 * day,
+                false,
+            ),
+            mk_session(
+                "demo-cc-1",
+                AgentKind::ClaudeCode,
+                fmtx::l(
+                    "排查临时沙盒多仓库构建失败",
+                    "Debug temporary sandbox multi-repo build",
+                ),
+                None,
+                format!("{home}/.claude/projects/-private-tmp-harness-demo/sess-1.jsonl"),
+                Some("/private/tmp/harness-demo-workspace".into()),
+                Some(false),
+                48_200_000,
+                0,
+                42.0 * day,
+                false,
+            ),
+            mk_session(
+                "demo-cc-2",
+                AgentKind::ClaudeCode,
+                fmtx::l(
+                    "重构 fastscan 并发目录遍历器",
+                    "Refactor fastscan parallel directory walker",
+                ),
+                None,
+                format!("{home}/.claude/projects/-Users-demo-broom/sess-2.jsonl"),
+                Some(format!("{home}/Repositories/broom")),
+                Some(true),
+                19_800_000,
+                0,
+                9.0 * day,
+                false,
+            ),
+            mk_companion(
+                "demo-cc-fh",
+                AgentKind::ClaudeCode,
+                fmtx::l(
+                    "Claude Code 文件编辑快照 (file-history)",
+                    "Claude Code file edit snapshots (file-history)",
+                ),
+                format!("{home}/.claude/file-history"),
+                312_000_000,
+                5.0 * day,
+            ),
+            mk_session(
+                "demo-cx-1",
+                AgentKind::Codex,
+                fmtx::l(
+                    "迁移旧实验仓库的 Rust 2024 lint 规则",
+                    "Migrate archived experiment to Rust 2024",
+                ),
+                Some(fmtx::l("已归档会话", "Archived session")),
+                format!("{home}/.codex/archived_sessions/rollout-2026-09-12.jsonl"),
+                Some(format!("{home}/Repositories/old-experiment")),
+                Some(false),
+                31_500_000,
+                0,
+                68.0 * day,
+                false,
+            ),
+            mk_companion(
+                "demo-cx-tmp",
+                AgentKind::Codex,
+                fmtx::l(
+                    "Codex 残留临时状态文件 (18 个)",
+                    "Codex stale temp state files (18)",
+                ),
+                format!("{home}/.codex"),
+                46_000_000,
+                21.0 * day,
+            ),
+            mk_companion(
+                "demo-oc-snap",
+                AgentKind::OpenCode,
+                fmtx::l("OpenCode 文件快照 (snapshot)", "OpenCode file snapshots"),
+                format!("{home}/.local/share/opencode/snapshot"),
+                218_000_000,
+                16.0 * day,
+            ),
+            mk_session(
+                "demo-omp-1",
+                AgentKind::Omp,
+                fmtx::l(
+                    "排查多端构建插件冲突并精简日志",
+                    "Debug multi-target build plugin conflict",
+                ),
+                None,
+                format!("{home}/.omp/agent/sessions/-Repositories-broom/2026-11-18_demo.jsonl"),
+                Some(format!("{home}/Repositories/broom")),
+                Some(true),
+                54_200_000,
+                38_600_000,
+                18.0 * day,
+                false,
+            ),
+            mk_companion(
+                "demo-omp-blobs",
+                AgentKind::Omp,
+                fmtx::l(
+                    "OMP 会话二进制附件缓存 (agent/blobs)",
+                    "OMP session blobs cache (agent/blobs)",
+                ),
+                format!("{home}/.omp/agent/blobs"),
+                142_000_000,
+                12.0 * day,
+            ),
+            mk_session(
+                "demo-cur-1",
+                AgentKind::Cursor,
+                "Cursor · legacy-dashboard".into(),
+                Some(fmtx::l("工作区会话与状态库", "Workspace sessions & state")),
+                format!("{home}/Library/Application Support/Cursor/User/workspaceStorage/deadbeef"),
+                Some(format!("{home}/Repositories/legacy-dashboard")),
+                Some(false),
+                89_000_000,
+                0,
+                55.0 * day,
+                false,
+            ),
         ],
     }
 }

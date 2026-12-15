@@ -67,7 +67,7 @@ pub fn update_card(updater: &Entity<Updater>, cx: &App) -> impl IntoElement {
         .flex_col()
         .gap(px(8.))
         .p(px(12.))
-        .rounded(px(12.))
+        .rounded(px(crate::views::components::RADIUS_CARD))
         .child(
             div()
                 .flex()

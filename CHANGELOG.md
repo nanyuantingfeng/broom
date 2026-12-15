@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-15
+
+### Added
+- **AI Agent Sessions organizer & cleanup (`disk-core::agent_sessions`, `AI Sessions` sidebar page, and `broom sessions` CLI)**:
+  - Discovers local sessions and companion bloat across 11 AI coding agents: **Claude Code**, **Codex**, **Antigravity** (with read-only `conversation_summaries.db` title/workspace resolution), **OMP (`~/.omp`)**, **Pi**, **OpenCode**, **Cline**, **Roo Code**, **Cursor**, **Windsurf**, and **Zed**.
+  - Multi-dimensional views (`By Agent`, `By Project`, `Orphans`, `Companion`), cross-agent project grouping with deleted-project orphan detection, and per-session **Slim uploads / tool logs** cleanup that preserves transcripts.
+  - Hard whitelist protecting configs, credentials, tokens, skills, plugins, hooks, rules, and databases; automatic 30-minute active-session lock; Trash-recoverable cleanup.
+  - Added `~/.omp/agent/sessions` to `disk-core::insights` project activity signals.
+- **`broom sessions` CLI subcommand** with `--agent`, `--orphans`, `--companion`, `--days`, `-n`, and `--json`.
+
+### Changed
+- Aligned all **Reclaim** category tables (`Projects`, `Media`, `Caches`, `Models`, `Larges`, `Apps`, `Data`, and `Browsers`) to the crisp **System Scan** Glass-in-Glass flush table layout.
+- Unified concentric corner-radius tokens across all views (`10px` cards → `8px` recessed wells/toolbars → `7px` tiles/sidebar → `6px` chips → `12px` modals).
+- Defaulted all collapsible list views (`Category`, `AI Sessions`, `Startup Items`, `System Scan`, `External Disks`) to collapsed on open.
+- Stripped terminal Nerd Font PUA icon glyphs from extracted session titles for crisp desktop rendering.
+
+### Fixed
+- Fixed **Clean Up** confirmation sheet (`clean_sheet.rs`) clearing `clean_custom_items` before `AppModel::clean()` executed, restoring cleanup execution for **AI Sessions** and **System Scan**.
+- Allowed **AI Sessions** cleanup while the background whole-disk scan is still running.
+
 ## [0.0.2] - 2026-12-13
 
 ### Added
