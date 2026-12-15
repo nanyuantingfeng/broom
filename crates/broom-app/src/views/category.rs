@@ -903,9 +903,8 @@ impl CategoryView {
                 );
             }
             if t.kind != ThingKind::AppData {
-                let lf_icon = (t.kind == ThingKind::LargeFile).then(|| large_file_icon(&t.id));
                 for item in &t.items {
-                    leaves.push(self.item_row(item, selection, lf_icon, demo, helper_state, cx));
+                    leaves.push(self.item_row(t, item, selection, demo, helper_state, cx));
                 }
             }
         }
@@ -925,13 +924,14 @@ impl CategoryView {
 
     fn item_row(
         &self,
+        parent: &Thing,
         item: &ReclaimItem,
         selection: &HashSet<String>,
-        lf_icon: Option<IconName>,
         demo: bool,
         helper_state: (bool, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let lf_icon = (parent.kind == ThingKind::LargeFile).then(|| large_file_icon(&parent.id));
         let on = selection.contains(&item.id);
         let is_guide = item.tier == Tier::Guide;
         let restore = item
@@ -965,12 +965,14 @@ impl CategoryView {
             })
             .collect();
 
-        // App uninstall data paths (all paths except the .app bundle itself).
-        let app_data_section: Option<AnyElement> = if item.app.is_some()
-            && item.action.is_trash_only()
-        {
-            let all_paths: Vec<String> =
-                Executor::paths(&item.action).into_iter().skip(1).collect();
+        // App uninstall & cache data paths (each individually clickable to reveal in Finder).
+        let app_data_section: Option<AnyElement> = if item.app.is_some() {
+            let all_paths: Vec<String> = if item.action.is_trash_only() {
+                // Skip the `.app` bundle itself; list its Library data folders/files.
+                Executor::paths(&item.action).into_iter().skip(1).collect()
+            } else {
+                Executor::paths(&item.action)
+            };
             if all_paths.is_empty() {
                 None
             } else {
@@ -983,26 +985,57 @@ impl CategoryView {
                 let remaining = all_paths.len().saturating_sub(shown.len());
                 let tree = self.model.read(cx).tree.clone();
                 let item_id = item.id.clone();
+                let path_hover = glass_row_hover_bg(cx);
+                let primary_color = cx.theme().primary;
                 Some(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .pt(px(2.))
-                        .children(shown.into_iter().map(|p| {
+                        .pt(px(3.))
+                        .children(shown.into_iter().enumerate().map(|(pidx, p)| {
                             let sz = tree
                                 .as_ref()
                                 .and_then(|tr| tr.find(&p).map(|n| tr.size(n)))
                                 .filter(|&b| b >= 1_000_000)
                                 .map(fmt_bytes);
+                            let reveal_p = (!demo).then(|| p.clone());
                             div()
+                                .id(ElementId::Name(
+                                    format!("appdata-path-{}-{pidx}", item.id).into(),
+                                ))
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
+                                .px(px(5.))
+                                .py(px(2.))
+                                .ml(px(-5.))
+                                .rounded(px(5.))
                                 .text_size(px(11.))
-                                .text_color(cx.theme().muted_foreground.opacity(0.8))
-                                .child(div().truncate().child(tilde(&p)))
-                                .when_some(sz, |d, s| d.child(div().flex_shrink_0().child(s)))
+                                .text_color(cx.theme().muted_foreground.opacity(0.85))
+                                .when(reveal_p.is_some(), |d| {
+                                    let p_click = p.clone();
+                                    d.cursor_pointer()
+                                        .hover(move |d| d.bg(path_hover).text_color(primary_color))
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            crate::platform::reveal_in_finder(&p_click);
+                                        })
+                                })
+                                .child(icon_px(
+                                    IconName::FolderOpen,
+                                    px(11.),
+                                    cx.theme().muted_foreground.opacity(0.65),
+                                ))
+                                .child(div().min_w_0().truncate().child(tilde(&p)))
+                                .when_some(sz, |d, s| {
+                                    d.child(
+                                        tabular_div()
+                                            .flex_shrink_0()
+                                            .text_color(cx.theme().muted_foreground.opacity(0.9))
+                                            .child(s),
+                                    )
+                                })
                                 .into_any_element()
                         }))
                         .when(remaining > 0, |d| {
@@ -1032,7 +1065,11 @@ impl CategoryView {
         };
 
         let toggle_item = item.clone();
-        let reveal_path = item.path.clone().filter(|_| !demo);
+        // Omit the right-side Finder button when the parent header already reveals the same path.
+        let reveal_path = item
+            .path
+            .clone()
+            .filter(|p| !demo && parent.path.as_deref() != Some(p.as_str()));
         let item_hover = glass_row_hover_bg(cx);
 
         div()
@@ -1122,12 +1159,33 @@ impl CategoryView {
                                     .child(format!("{}{restore}", item.reason)),
                             )
                             .when_some(item.path.clone().filter(|_| item.app.is_none()), |d, p| {
+                                let p_click = p.clone();
+                                let primary_color = cx.theme().primary;
                                 d.child(
                                     div()
+                                        .id(ElementId::Name(
+                                            format!("item-path-{}", item.id).into(),
+                                        ))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .px(px(5.))
+                                        .py(px(1.5))
+                                        .ml(px(-5.))
+                                        .rounded(px(5.))
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground.opacity(0.8))
-                                        .truncate()
-                                        .child(tilde(&p)),
+                                        .when(!demo, |d| {
+                                            d.cursor_pointer()
+                                                .hover(move |d| {
+                                                    d.bg(item_hover).text_color(primary_color)
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    crate::platform::reveal_in_finder(&p_click);
+                                                })
+                                        })
+                                        .child(div().min_w_0().truncate().child(tilde(&p))),
                                 )
                             })
                             .when_some(app_data_section, |d, sec| d.child(sec))

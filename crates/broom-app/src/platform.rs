@@ -1,12 +1,13 @@
 //! What the app needs from AppKit that GPUI does not provide: whether it is frontmost, whether
 //! it has a window on screen, opening a link, and noticing disks that come and go.
 
+use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
 
 use gpui_kit::*;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWorkspace};
-use objc2_foundation::{NSArray, NSString, NSURL};
 
 use crate::app_model::AppModel;
 
@@ -34,18 +35,46 @@ pub fn activate() {
     NSApplication::sharedApplication(mtm()).activate();
 }
 
-/// Opens a page in the person's browser.
+/// Opens a page or system settings URL in the person's default handler.
+///
+/// Runs out-of-process on a background thread so LaunchServices never blocks or spins a nested
+/// run loop inside a GPUI event handler while `AppCell` is mutably borrowed.
 pub fn open_url(url: &str) {
-    if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
-        NSWorkspace::sharedWorkspace().openURL(&url);
-    }
+    let url = url.to_string();
+    std::thread::spawn(move || {
+        let _ = Command::new("/usr/bin/open").arg("-u").arg(&url).status();
+    });
 }
 
 /// Reveals a file or folder in Finder, selecting it without opening it.
+///
+/// Runs out-of-process on a background thread because calling
+/// `NSWorkspace::activateFileViewerSelectingURLs:` synchronously inside a GPUI click handler
+/// spins a nested AppKit run loop (`NSServicesMenuHandler` -> `nextEventMatchingMask:`) that
+/// drains the main GCD queue while `AppCell` is still mutably borrowed, causing a re-entrant
+/// `RefCell` panic.
 pub fn reveal_in_finder(path: &str) {
-    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-    let urls = NSArray::from_retained_slice(&[url]);
-    NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&urls);
+    let expanded = if let Some(rest) = path.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+    {
+        PathBuf::from(home).join(rest)
+    } else {
+        PathBuf::from(path)
+    };
+    std::thread::spawn(move || {
+        let mut target = expanded;
+        while !target.exists() {
+            let Some(parent) = target.parent() else {
+                break;
+            };
+            target = parent.to_path_buf();
+        }
+        let _ = Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg("--")
+            .arg(&target)
+            .status();
+    });
 }
 
 /// Follows disks being plugged in and out: mounted volumes are listed every couple of seconds

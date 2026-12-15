@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "broom"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "disk-core",
  "libc",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "broom-app"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "disk-core",
  "futures",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "broom-helper"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "disk-core",
  "libc",
@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "disk-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",

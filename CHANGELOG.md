@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-16
+
+### Added
+- **Per-path Finder reveal in Category views (`category.rs`)**: Every listed app data directory (`~/Library/Caches/...`, `~/Library/Application Support/...`, `~/Library/Logs/...`, etc.) and leaf item path can now be individually clicked to reveal directly in Finder.
+
+### Changed
+- Removed duplicate right-side Finder icon on child rows whose path is identical to the parent card header (keeping the top header Finder button).
+
+### Fixed
+- Fixed macOS `SIGABRT` crash when clicking Finder reveal or external links while a background scan/recognition is running (`platform.rs`): moved `reveal_in_finder` and `open_url` out-of-process via background `/usr/bin/open`, preventing AppKit's `NSWorkspace::activateFileViewerSelectingURLs:` nested run loop from re-entrantly borrowing GPUI's `AppCell`.
+
 ## [0.0.3] - 2026-12-15
 
 ### Added
