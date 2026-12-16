@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::os::unix::fs::MetadataExt;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr, DispatchRetained};
@@ -105,11 +105,14 @@ impl WatcherState {
                 }
                 let Some(p) = paths.get(i) else { continue };
                 let mut p = p.to_string();
-                while p.chars().count() > 1 && p.ends_with('/') {
+                while p.len() > 1 && p.ends_with('/') {
                     p.pop();
                 }
                 let p = firmlinks::data_path(&p);
-                if p != data_root && !p.starts_with(&format!("{data_root}/")) {
+                if p != data_root
+                    && !(p.starts_with(data_root)
+                        && p.as_bytes().get(data_root.len()) == Some(&b'/'))
+                {
                     continue;
                 }
                 *g.batch.paths.entry(p).or_insert(0) |= f;
@@ -119,6 +122,21 @@ impl WatcherState {
         if let Some(f) = self.on_events.lock().expect("on_events lock").as_ref() {
             f();
         }
+    }
+}
+
+unsafe extern "C-unwind" fn retain_state(info: *const c_void) -> *const c_void {
+    if !info.is_null() {
+        // SAFETY: `info` was created from `Arc::as_ptr` on a live `Arc<WatcherState>`.
+        unsafe { Arc::increment_strong_count(info.cast::<WatcherState>()) };
+    }
+    info
+}
+
+unsafe extern "C-unwind" fn release_state(info: *const c_void) {
+    if !info.is_null() {
+        // SAFETY: balances the `retain_state` increment performed by FSEvents.
+        unsafe { Arc::decrement_strong_count(info.cast::<WatcherState>()) };
     }
 }
 
@@ -133,9 +151,8 @@ unsafe extern "C-unwind" fn stream_callback(
     if info.is_null() {
         return;
     }
-    // SAFETY: `info` is the boxed state of the `DiskWatcher` that created the stream. The
-    // watcher keeps that box alive until it has invalidated the stream, and FSEvents calls no
-    // callback once `FSEventStreamInvalidate` has returned.
+    // SAFETY: `info` is retained by the FSEventStream via `retain_state`/`release_state` for
+    // the entire lifetime of the stream and any in-flight callback on the dispatch queue.
     //
     // FSEvents passes `count` flags and ids, and with kFSEventStreamCreateFlagUseCFTypes a
     // CFArray of CFStrings; all of them stay valid for the duration of the callback.
@@ -153,7 +170,7 @@ unsafe extern "C-unwind" fn stream_callback(
 /// FSEvents reports directories (not files), with user-visible paths
 /// (/Users/...); they are mapped back to data-volume paths here.
 pub struct DiskWatcher {
-    state: Box<WatcherState>,
+    state: Arc<WatcherState>,
     stream: Option<FSEventStreamRef>,
     queue: DispatchRetained<DispatchQueue>,
     since: u64,
@@ -171,7 +188,7 @@ impl DiskWatcher {
         let attr =
             DispatchQueueAttr::with_qos_class(DispatchQueueAttr::SERIAL, DispatchQoS::Utility, 0);
         DiskWatcher {
-            state: Box::new(WatcherState {
+            state: Arc::new(WatcherState {
                 lock: Mutex::new(Pending {
                     batch: Batch {
                         last_id: since,
@@ -230,9 +247,9 @@ impl DiskWatcher {
         let root = CFString::from_str(firmlinks::DATA_ROOT);
         let mut ctx = FSEventStreamContext {
             version: 0,
-            info: self.state.as_ref() as *const WatcherState as *mut c_void,
-            retain: None,
-            release: None,
+            info: Arc::as_ptr(&self.state) as *mut c_void,
+            retain: Some(retain_state),
+            release: Some(release_state),
             copyDescription: None,
         };
         let flags = kFSEventStreamCreateFlagUseCFTypes
@@ -743,51 +760,61 @@ impl LiveIndex {
             slow: Vec::new(),
         };
 
-        // One-level listings, in parallel.
+        // One-level listings: run inline for tiny batches to avoid spawning a thread pool.
         let opts = ScanOptions::default();
         let mut listings: Vec<Listing> = (0..work.len()).map(|_| Listing::default()).collect();
-        let next = AtomicUsize::new(0);
-        std::thread::scope(|s| {
-            let workers: Vec<_> = (0..work.len().min(sys::default_threads()))
-                .map(|_| {
-                    s.spawn(|| {
-                        let mut mine = Vec::new();
-                        loop {
-                            let i = next.fetch_add(1, Ordering::Relaxed);
-                            if i >= work.len() {
-                                break;
-                            }
-                            let Work::Listing { path, .. } = &work[i] else {
-                                continue;
-                            };
-                            let t0 = Instant::now();
-                            // The C listing stays zeroed on error, and reports the errno.
-                            let (code, raw) = match fastscan::list_dir(path, dev, &opts) {
-                                Ok(l) => (0, l),
-                                Err(e) => (
-                                    e.raw_os_error().unwrap_or(libc::EIO),
-                                    fastscan::Listing::default(),
-                                ),
-                            };
-                            mine.push((
-                                i,
-                                Listing {
-                                    raw,
-                                    code,
-                                    seconds: t0.elapsed().as_secs_f64(),
-                                },
-                            ));
-                        }
-                        mine
-                    })
-                })
-                .collect();
-            for w in workers {
-                for (i, l) in w.join().expect("a listing thread panicked") {
-                    listings[i] = l;
+        let list_one = |path: &str, buf: &mut [u8]| {
+            let t0 = Instant::now();
+            // The listing stays zeroed on error, and reports the errno.
+            let (code, raw) = match fastscan::list_dir_with_buf(path, dev, &opts, buf) {
+                Ok(l) => (0, l),
+                Err(e) => (
+                    e.raw_os_error().unwrap_or(libc::EIO),
+                    fastscan::Listing::default(),
+                ),
+            };
+            Listing {
+                raw,
+                code,
+                seconds: t0.elapsed().as_secs_f64(),
+            }
+        };
+        if work.len() <= 2 {
+            let mut buf = vec![0u8; sys::BULK_BUF];
+            for (i, w) in work.iter().enumerate() {
+                if let Work::Listing { path, .. } = w {
+                    listings[i] = list_one(path, &mut buf);
                 }
             }
-        });
+        } else {
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                let workers: Vec<_> = (0..work.len().min(sys::default_threads()))
+                    .map(|_| {
+                        s.spawn(|| {
+                            let mut buf = vec![0u8; sys::BULK_BUF];
+                            let mut mine = Vec::new();
+                            loop {
+                                let i = next.fetch_add(1, Ordering::Relaxed);
+                                if i >= work.len() {
+                                    break;
+                                }
+                                let Work::Listing { path, .. } = &work[i] else {
+                                    continue;
+                                };
+                                mine.push((i, list_one(path, &mut buf)));
+                            }
+                            mine
+                        })
+                    })
+                    .collect();
+                for w in workers {
+                    for (i, l) in w.join().expect("a listing thread panicked") {
+                        listings[i] = l;
+                    }
+                }
+            });
+        }
 
         // Everything that needs a full subtree scan, scanned in one run.
         let mut roots: Vec<String> = Vec::new();
@@ -1019,20 +1046,32 @@ impl LiveIndex {
         }
         tree.touch();
         s.delta = tree.size(ScanTree::ROOT).wrapping_sub(before) as i64;
+        if self.slowness.len() > 200 {
+            self.slowness.retain(|&n, _| !tree.is_detached(n));
+        }
         if self.last_refresh.len() > 5_000 {
             // Short cooldowns are long over after a minute; big work keeps its clock for up to an hour.
             let big_files = self.big_files;
             self.last_refresh.retain(|&node, t| {
-                let age = now - *t;
                 if tree.is_detached(node) {
-                    return age < 60.0;
+                    return false;
                 }
+                let age = now - *t;
                 let x = tree.node(node);
                 age < 60.0
                     || ((x.t_files() > big_files || x.nfiles() as u64 > big_files) && age < 3600.0)
             });
         }
         s
+    }
+
+    /// Resets cached per-node metadata after `ScanTree::compact()` renumbers every `NodeID`.
+    /// Existing `F_STALE` flags on the compacted tree are re-adopted on the next `prepare`.
+    pub fn reset_after_compact(&mut self) {
+        self.last_refresh.clear();
+        self.slowness.clear();
+        self.stale.clear();
+        self.adopted = false;
     }
 
     /// Records where a fresh full scan starts, so events during the scan are replayed afterwards.
@@ -1489,6 +1528,41 @@ mod tests {
         live.watcher.stop();
         expect_same(&tree, &scan(&r));
         assert!(tree.event_id() > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn reset_after_compact_re_adopts_stale_without_stale_node_ids() -> std::io::Result<()> {
+        let f = Fixture::new("resetAfterCompact")?;
+        let r = data_root(&f);
+        write(&r, "keep/a.bin", 2, "x")?;
+        write(&r, "drop_me/b.bin", 2, "y")?;
+        let tree = scan(&r);
+        let mut live = LiveIndex::new(0);
+        let drop_node = tree.find(&format!("{r}/drop_me")).expect("drop_me");
+        let keep_node = tree.find(&format!("{r}/keep")).expect("keep");
+
+        std::fs::remove_dir_all(format!("{r}/drop_me"))?;
+        let _ = update(&tree, &mut live, &r, &[""]);
+        assert!(tree.detached_count() > 0);
+
+        // Seed internal maps with pre-compaction NodeIDs (including a detached node) and mark `keep` stale.
+        live.last_refresh.insert(drop_node, 100.0);
+        live.slowness.insert(drop_node, 2.5);
+        live.stale.insert(drop_node);
+        tree.node(keep_node).or_flags(F_STALE);
+
+        let compacted = tree.compact();
+        live.reset_after_compact();
+        assert!(live.last_refresh.is_empty());
+        assert!(live.slowness.is_empty());
+        assert!(live.stale.is_empty());
+        assert!(!live.adopted);
+
+        // Next `prepare` on the compacted tree must not panic and must re-adopt `F_STALE`.
+        let plan = live.prepare(&compacted, Mode::CatchUp, fmt::now());
+        assert!(live.adopted);
+        assert!(plan.count() >= 1);
         Ok(())
     }
 }

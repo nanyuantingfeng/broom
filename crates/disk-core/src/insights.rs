@@ -1,13 +1,12 @@
 //! "When did I last work on this?" from sources that are more honest than mtime: coding-agent
 //! sessions, shell history, git metadata and Spotlight.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
-use objc2_core_foundation::{CFDate, CFRetained, CFString};
-use objc2_core_services::MDItem;
-use objc2_core_services::kMDItemLastUsedDate;
+use objc2_core_foundation::{CFArray, CFDate, CFString, CFType, CFURL};
+use objc2_core_services::{MDItem, kMDItemLastUsedDate, kMDItemWhereFroms};
 
 use crate::fmt::Timestamp;
 use crate::paths;
@@ -101,24 +100,26 @@ impl ActivityIndex {
             return;
         };
         let mut stack: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        let mut head = Vec::with_capacity(8192);
         while let Some(p) = stack.pop() {
-            let is_file = p.is_file();
-            let name = p
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if !is_file {
+            let Ok(md) = std::fs::metadata(&p) else {
+                continue;
+            };
+            if md.is_dir() {
                 if let Ok(kids) = std::fs::read_dir(&p) {
                     stack.extend(kids.flatten().map(|e| e.path()));
                 }
                 continue;
             }
+            if !md.is_file() {
+                continue;
+            }
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
             if !name.ends_with(".jsonl") && !name.ends_with(".json") {
                 continue;
             }
-            let Ok(md) = std::fs::metadata(&p) else {
-                continue;
-            };
             let m = md
                 .modified()
                 .ok()
@@ -130,7 +131,7 @@ impl ActivityIndex {
             let Ok(mut fh) = std::fs::File::open(&p) else {
                 continue;
             };
-            let mut head = Vec::new();
+            head.clear();
             if fh.by_ref().take(8192).read_to_end(&mut head).is_err() {
                 continue;
             }
@@ -250,6 +251,121 @@ impl ActivityIndex {
         }
     }
 
+    /// Precomputes latest activity for every project in `all_projects` in O(P + A*D + H) time
+    /// instead of O(P^2 * A * D), and queries Spotlight in parallel.
+    pub fn batch_project_activity(
+        &self,
+        all_projects: &HashSet<String>,
+    ) -> HashMap<String, ActivitySignal> {
+        let mut encoded_to_project: HashMap<String, &str> =
+            HashMap::with_capacity(all_projects.len());
+        for p in all_projects {
+            let enc = Self::encode(p);
+            let trimmed = Self::trim_dashes(&enc);
+            if !trimmed.is_empty() {
+                encoded_to_project.insert(trimmed.to_string(), p.as_str());
+            }
+        }
+
+        let mut best: HashMap<&str, ActivitySignal> = HashMap::with_capacity(all_projects.len());
+        // Assign each agent dir once to its longest matching project in O(D).
+        for a in &self.agent_dirs {
+            let mut k = a.key.as_str();
+            while !k.is_empty() {
+                if let Some(&owner) = encoded_to_project.get(k) {
+                    best.entry(owner)
+                        .and_modify(|b| {
+                            if a.date > b.date {
+                                b.date = a.date;
+                                b.source.clone_from(&a.source);
+                            }
+                        })
+                        .or_insert_with(|| ActivitySignal {
+                            date: a.date,
+                            source: a.source.clone(),
+                        });
+                    break;
+                }
+                k = k.rsplit_once('-').map_or("", |(head, _)| head);
+            }
+        }
+
+        // Scan sorted path_hits once per project.
+        for p in all_projects {
+            let start = self
+                .path_hits
+                .partition_point(|h| h.path.as_str() < p.as_str());
+            for h in &self.path_hits[start..] {
+                if h.path != *p
+                    && !(h.path.starts_with(p.as_str())
+                        && h.path.as_bytes().get(p.len()) == Some(&b'/'))
+                {
+                    break;
+                }
+                best.entry(p.as_str())
+                    .and_modify(|b| {
+                        if h.date > b.date {
+                            b.date = h.date;
+                            b.source.clone_from(&h.source);
+                        }
+                    })
+                    .or_insert_with(|| ActivitySignal {
+                        date: h.date,
+                        source: h.source.clone(),
+                    });
+            }
+        }
+
+        // Spotlight IPC in parallel (bounded worker pool).
+        let projects_vec: Vec<&str> = all_projects.iter().map(|s| s.as_str()).collect();
+        let spotlight: Vec<Option<Timestamp>> = if projects_vec.len() <= 2 {
+            projects_vec
+                .iter()
+                .map(|p| spotlight_last_used(p))
+                .collect()
+        } else {
+            let slots: Vec<std::sync::Mutex<Option<Timestamp>>> =
+                (0..projects_vec.len()).map(|_| std::sync::Mutex::new(None)).collect();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let n_workers = projects_vec.len().min(crate::sys::default_threads().min(6));
+            std::thread::scope(|s| {
+                for _ in 0..n_workers {
+                    s.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= projects_vec.len() {
+                            break;
+                        }
+                        if let Some(d) = spotlight_last_used(projects_vec[i]) {
+                            *slots[i].lock().expect("slot lock") = Some(d);
+                        }
+                    });
+                }
+            });
+            slots
+                .into_iter()
+                .map(|m| m.into_inner().expect("slot lock"))
+                .collect()
+        };
+
+        for (p, d) in projects_vec.into_iter().zip(spotlight) {
+            if let Some(d) = d {
+                best.entry(p)
+                    .and_modify(|b| {
+                        if d > b.date {
+                            b.date = d;
+                            b.source = "Finder".to_string();
+                        }
+                    })
+                    .or_insert_with(|| ActivitySignal {
+                        date: d,
+                        source: "Finder".to_string(),
+                    });
+            }
+        }
+
+        best.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    }
+
     /// Latest activity for a project directory. Among agent dirs the longest matching project
     /// wins, so "dmwc-fine" sessions don't count for "dmwc".
     pub fn last_activity_for_project(
@@ -268,25 +384,46 @@ impl ActivityIndex {
         };
         let encoded = Self::encode(project);
         let enc = Self::trim_dashes(&encoded);
+        let mut encoded_projects: Option<HashMap<String, &str>> = None;
         for a in &self.agent_dirs {
-            if a.key != enc && !a.key.starts_with(&format!("{enc}-")) {
-                continue;
-            }
             if a.key != enc
-                && let Some(owner) = Self::longest_project_for_agent_key(&a.key, all_projects)
-                && owner != project
+                && !(a.key.starts_with(enc) && a.key.as_bytes().get(enc.len()) == Some(&b'-'))
             {
                 continue;
             }
+            if a.key != enc {
+                let map = encoded_projects.get_or_insert_with(|| {
+                    all_projects
+                        .iter()
+                        .map(|p| (Self::trim_dashes(&Self::encode(p)).to_string(), p.as_str()))
+                        .collect()
+                });
+                let mut k = a.key.as_str();
+                let mut owner = None;
+                while !k.is_empty() {
+                    if let Some(&p) = map.get(k) {
+                        owner = Some(p);
+                        break;
+                    }
+                    k = k.rsplit_once('-').map_or("", |(head, _)| head);
+                }
+                if let Some(owner) = owner
+                    && owner != project
+                {
+                    continue;
+                }
+            }
             take(a.date, &a.source);
         }
-        let prefix = format!("{project}/");
         // path_hits is sorted by path; scan the range that starts with the project.
         let start = self
             .path_hits
             .partition_point(|h| h.path.as_str() < project);
         for h in &self.path_hits[start..] {
-            if h.path != project && !h.path.starts_with(&prefix) {
+            if h.path != project
+                && !(h.path.starts_with(project)
+                    && h.path.as_bytes().get(project.len()) == Some(&b'/'))
+            {
                 break;
             }
             take(h.date, &h.source);
@@ -295,20 +432,6 @@ impl ActivityIndex {
             take(d, "Finder");
         }
         best
-    }
-
-    fn longest_project_for_agent_key(key: &str, projects: &HashSet<String>) -> Option<String> {
-        let mut k = key;
-        while !k.is_empty() {
-            if let Some(p) = projects
-                .iter()
-                .find(|p| Self::trim_dashes(&Self::encode(p)) == k)
-            {
-                return Some(p.clone());
-            }
-            k = k.rsplit_once('-').map_or("", |(head, _)| head);
-        }
-        None
     }
 }
 
@@ -336,18 +459,121 @@ fn newest_file_date(dir: &Path) -> Option<Timestamp> {
 /// When the user last opened `path`, according to Spotlight.
 pub fn spotlight_last_used(path: &str) -> Option<Timestamp> {
     objc2::rc::autoreleasepool(|_| {
-        // SAFETY: plain CoreServices calls with owned objects.
+        let name = CFString::from_str(path);
         // Spotlight throws an Objective-C exception for some paths (a dangling iCloud placeholder,
-        // a file that went away): one is a "don't know", not a crash.
-        objc2::exception::catch(|| unsafe {
-            let name = CFString::from_str(path);
-            let item = MDItem::new(None, Some(&name))?;
-            let date = item.attribute(kMDItemLastUsedDate)?;
-            // SAFETY: kMDItemLastUsedDate is a CFDate, as the Spotlight metadata documentation says.
-            let date: CFRetained<CFDate> = CFRetained::cast_unchecked(date);
-            Some(date.absolute_time() + crate::fmt::UNIX_TO_2001)
-        })
+        // a file that went away): one is a "don't know", not a crash. Keep `name` outside `catch`
+        // so it is always released even if an ObjC exception unwinds.
+        let item = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+            MDItem::new(None, Some(&name))
+        }))
+        .ok()
+        .flatten()?;
+        let val = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+            item.attribute(kMDItemLastUsedDate)
+        }))
+        .ok()
+        .flatten()?;
+        let date = val.downcast::<CFDate>().ok()?;
+        Some(date.absolute_time() + crate::fmt::UNIX_TO_2001)
+    })
+}
+
+/// Fetches both `kMDItemLastUsedDate` and `kMDItemWhereFroms` using a single Spotlight `MDItem`
+/// lookup, safely downcasting each CoreFoundation value (`kMDItemWhereFroms` is a `CFArray` of
+/// `CFString` per Apple's `MDItem.h`, with defensive fallback for `CFURL`).
+pub fn spotlight_last_used_and_where_froms(path: &str) -> (Option<Timestamp>, Vec<String>) {
+    objc2::rc::autoreleasepool(|_| {
+        let name = CFString::from_str(path);
+        let Some(item) = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+            MDItem::new(None, Some(&name))
+        }))
+        .ok()
+        .flatten() else {
+            return (None, Vec::new());
+        };
+
+        let last_used = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+            item.attribute(kMDItemLastUsedDate)
+        }))
         .ok()
         .flatten()
+        .and_then(|v| v.downcast::<CFDate>().ok())
+        .map(|d| d.absolute_time() + crate::fmt::UNIX_TO_2001);
+
+        let where_froms = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+            item.attribute(kMDItemWhereFroms)
+        }))
+        .ok()
+        .flatten()
+        .and_then(|v| v.downcast::<CFArray>().ok())
+        .map(|arr| {
+            let mut out = Vec::with_capacity(arr.len());
+            for i in 0..arr.len() {
+                // SAFETY: `i < arr.len()`; CFArray elements are non-null CFType pointers.
+                let ptr = unsafe { arr.value_at_index(i as isize) };
+                if ptr.is_null() {
+                    continue;
+                }
+                let elem: &CFType = unsafe { &*ptr.cast::<CFType>() };
+                if let Some(s) = elem.downcast_ref::<CFString>() {
+                    out.push(s.to_string());
+                } else if let Some(u) = elem.downcast_ref::<CFURL>() {
+                    out.push(u.string().to_string());
+                }
+            }
+            out
+        })
+        .unwrap_or_default();
+
+        (last_used, where_froms)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_project_activity_matches_longest_project_prefix() {
+        let idx = ActivityIndex {
+            agent_dirs: vec![
+                AgentDir {
+                    key: "Users-me-dev-dmwc-fine".into(),
+                    date: 200.0,
+                    source: "Claude Code".into(),
+                },
+                AgentDir {
+                    key: "Users-me-dev-dmwc-sub".into(),
+                    date: 150.0,
+                    source: "Claude Code".into(),
+                },
+            ],
+            path_hits: vec![PathHit {
+                path: "/Users/me/dev/dmwc/src/main.rs".into(),
+                date: 120.0,
+                source: "shell".into(),
+            }],
+            home: "/Users/me/".into(),
+        };
+        let projects: HashSet<String> = [
+            "/Users/me/dev/dmwc".to_string(),
+            "/Users/me/dev/dmwc-fine".to_string(),
+        ]
+        .into_iter()
+        .collect();
+
+        let batch = idx.batch_project_activity(&projects);
+        assert_eq!(batch["/Users/me/dev/dmwc-fine"].date, 200.0);
+        assert_eq!(batch["/Users/me/dev/dmwc"].date, 150.0);
+        assert_eq!(
+            batch.get("/Users/me/dev/dmwc"),
+            idx.last_activity_for_project("/Users/me/dev/dmwc", &projects)
+                .as_ref()
+        );
+        assert_eq!(
+            batch.get("/Users/me/dev/dmwc-fine"),
+            idx.last_activity_for_project("/Users/me/dev/dmwc-fine", &projects)
+                .as_ref()
+        );
+    }
 }

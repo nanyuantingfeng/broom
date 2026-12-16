@@ -70,12 +70,8 @@ impl DevCacheRecognizer {
         preselected_venv_ids: &HashSet<String>,
         log: &dyn Fn(&str),
     ) -> Vec<Thing> {
-        let mut things: Vec<Thing> = Vec::new();
         let h = &ctx.home;
-        if let Some(t) = Self::uv(ctx, venvs, preselected_venv_ids, log) {
-            things.push(t);
-        }
-
+        let running_snapshot = guards::running_programs();
         let simple = |id: &str,
                       title: &str,
                       path: String,
@@ -112,6 +108,80 @@ impl DevCacheRecognizer {
                 )],
             ))
         };
+
+        // Run slow external-tool probes concurrently while keeping deterministic output order.
+        let running_ref = running_snapshot.as_deref();
+        let (uv_res, bun_res, pnpm_res, npx_res, sim_res, dd_res, docker_res) =
+            std::thread::scope(|s| {
+                let h_bun = s.spawn(move || {
+                    let running_fn = || running_ref.map(|p| p.to_vec());
+                    Self::bun(ctx, None, None, None, Some(&running_fn))
+                });
+                let h_pnpm = s.spawn(|| {
+                    let pnpm = shell::which("pnpm")?;
+                    let r: ShellResult = shell::run_full(
+                        &[pnpm, "store".into(), "path".into()],
+                        None,
+                        10.0,
+                        &[],
+                        &|| false,
+                    );
+                    let store = r.stdout.trim();
+                    if store.is_empty() {
+                        return None;
+                    }
+                    let bytes = ctx.size(store);
+                    if bytes < 100_000_000 {
+                        return None;
+                    }
+                    let mut it = ReclaimItem::new(
+                        "cache:pnpm",
+                        "pnpm store prune",
+                        Some(store.to_string()),
+                        bytes,
+                        Some(0),
+                        Tier::Regenerable,
+                        command(&["pnpm", "store", "prune"]),
+                        None,
+                        l(
+                            "只删除没有项目在用的包",
+                            "removes only packages no project references",
+                        ),
+                        true,
+                    );
+                    it.estimate_is_lower_bound = true;
+                    Some(thing(
+                        "cache:pnpm",
+                        ThingKind::DevCache,
+                        "pnpm store",
+                        Some(store.to_string()),
+                        bytes,
+                        vec![it],
+                    ))
+                });
+                let h_npx = s.spawn(move || Self::npx_with_programs(ctx, None, running_ref));
+                let h_sim = s.spawn(|| Self::simulators(ctx));
+                let h_dd = s.spawn(|| Self::derived_data(ctx));
+                let h_docker = s.spawn(|| Self::docker(ctx));
+
+                // `uv` uses `log` (non-Sync), so run it on the calling thread in parallel with the rest.
+                let uv_res = Self::uv(ctx, venvs, preselected_venv_ids, log);
+
+                (
+                    uv_res,
+                    h_bun.join().ok().flatten(),
+                    h_pnpm.join().ok().flatten(),
+                    h_npx.join().ok().flatten(),
+                    h_sim.join().ok().flatten(),
+                    h_dd.join().ok().flatten(),
+                    h_docker.join().ok().flatten(),
+                )
+            });
+
+        let mut things: Vec<Thing> = Vec::new();
+        if let Some(t) = uv_res {
+            things.push(t);
+        }
         things.extend(simple(
             "npm",
             "npm cache",
@@ -124,7 +194,7 @@ impl DevCacheRecognizer {
             ),
             true,
         ));
-        if let Some(t) = Self::bun(ctx, None, None, None, None) {
+        if let Some(t) = bun_res {
             things.push(t);
         }
         things.extend(simple(
@@ -178,55 +248,19 @@ impl DevCacheRecognizer {
             ),
             false,
         ));
-        if let Some(pnpm) = shell::which("pnpm") {
-            let r: ShellResult = shell::run_full(
-                &[pnpm, "store".into(), "path".into()],
-                None,
-                10.0,
-                &[],
-                &|| false,
-            );
-            let store = r.stdout.trim();
-            if !store.is_empty() {
-                let bytes = ctx.size(store);
-                if bytes >= 100_000_000 {
-                    let mut it = ReclaimItem::new(
-                        "cache:pnpm",
-                        "pnpm store prune",
-                        Some(store.to_string()),
-                        bytes,
-                        Some(0),
-                        Tier::Regenerable,
-                        command(&["pnpm", "store", "prune"]),
-                        None,
-                        l(
-                            "只删除没有项目在用的包",
-                            "removes only packages no project references",
-                        ),
-                        true,
-                    );
-                    it.estimate_is_lower_bound = true;
-                    things.push(thing(
-                        "cache:pnpm",
-                        ThingKind::DevCache,
-                        "pnpm store",
-                        Some(store.to_string()),
-                        bytes,
-                        vec![it],
-                    ));
-                }
-            }
-        }
-        if let Some(t) = Self::npx(ctx, None) {
+        if let Some(t) = pnpm_res {
             things.push(t);
         }
-        if let Some(t) = Self::simulators(ctx) {
+        if let Some(t) = npx_res {
             things.push(t);
         }
-        if let Some(t) = Self::derived_data(ctx) {
+        if let Some(t) = sim_res {
             things.push(t);
         }
-        if let Some(t) = Self::docker(ctx) {
+        if let Some(t) = dd_res {
+            things.push(t);
+        }
+        if let Some(t) = docker_res {
             things.push(t);
         }
         things
@@ -661,14 +695,30 @@ impl DevCacheRecognizer {
     /// run with npx gets a folder of its own. One item per package, all its versions together.
     /// Left out: folders a running program uses (MCP servers often run this way) and
     /// folders from the last 7 days, which Clean Up would skip anyway.
+    #[cfg(test)]
     pub(crate) fn npx(ctx: &RecognizeContext, base: Option<&str>) -> Option<Thing> {
+        Self::npx_with_programs(ctx, base, None)
+    }
+
+    fn npx_with_programs(
+        ctx: &RecognizeContext,
+        base: Option<&str>,
+        preloaded: Option<&[guards::Program]>,
+    ) -> Option<Thing> {
         let base = base.map_or_else(|| format!("{}/.npm/_npx", ctx.home), str::to_string);
         let node = ctx.tree.find(&base)?;
         let total = ctx.tree.size(node);
         if total < 50_000_000 {
             return None;
         }
-        let programs = guards::running_programs()?;
+        let owned;
+        let programs: &[guards::Program] = match preloaded {
+            Some(p) => p,
+            None => {
+                owned = guards::running_programs()?;
+                &owned
+            }
+        };
         struct Install {
             path: String,
             bytes: u64,
@@ -684,7 +734,7 @@ impl DevCacheRecognizer {
                 continue;
             }
             let path = ctx.tree.path(c);
-            if guards::program_using(&path, &programs).is_some() {
+            if guards::program_using(&path, programs).is_some() {
                 running += 1;
                 continue;
             }

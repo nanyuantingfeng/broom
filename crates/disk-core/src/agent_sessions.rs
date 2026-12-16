@@ -362,41 +362,72 @@ pub fn scan(tree: Option<&ScanTree>) -> AgentSessionsReport {
 
 /// Deterministic scan rooted at `home` and timestamp `now` (used by tests and `scan`).
 pub fn scan_at(home: &str, tree: Option<&ScanTree>, now: f64) -> AgentSessionsReport {
-    let mut entries = Vec::new();
     let home = home.trim_end_matches('/');
 
-    scan_claude_code(home, tree, now, &mut entries);
-    scan_codex(home, tree, now, &mut entries);
-    scan_antigravity(home, tree, now, &mut entries);
-    scan_omp(home, tree, now, &mut entries);
-    scan_pi(home, tree, now, &mut entries);
-    scan_opencode(home, tree, now, &mut entries);
-    scan_vscode_task_agent(
-        home,
-        AgentKind::Cline,
-        "saoudrizwan.claude-dev",
-        tree,
-        now,
-        &mut entries,
-    );
-    scan_vscode_task_agent(
-        home,
-        AgentKind::RooCode,
-        "rooveterinaryinc.roo-cline",
-        tree,
-        now,
-        &mut entries,
-    );
-    scan_ide_workspace_storage(home, AgentKind::Cursor, "Cursor", tree, now, &mut entries);
-    scan_ide_workspace_storage(
-        home,
-        AgentKind::Windsurf,
-        "Windsurf",
-        tree,
-        now,
-        &mut entries,
-    );
-    scan_zed(home, tree, now, &mut entries);
+    // Run independent agent scanners concurrently to hide directory/file I/O latency.
+    let mut entries = std::thread::scope(|s| {
+        let h_claude = s.spawn(|| {
+            let mut v = Vec::new();
+            scan_claude_code(home, tree, now, &mut v);
+            v
+        });
+        let h_codex = s.spawn(|| {
+            let mut v = Vec::new();
+            scan_codex(home, tree, now, &mut v);
+            v
+        });
+        let h_ag = s.spawn(|| {
+            let mut v = Vec::new();
+            scan_antigravity(home, tree, now, &mut v);
+            v
+        });
+        let h_omp = s.spawn(|| {
+            let mut v = Vec::new();
+            scan_omp(home, tree, now, &mut v);
+            v
+        });
+        let h_pi = s.spawn(|| {
+            let mut v = Vec::new();
+            scan_pi(home, tree, now, &mut v);
+            v
+        });
+        let h_oc = s.spawn(|| {
+            let mut v = Vec::new();
+            scan_opencode(home, tree, now, &mut v);
+            v
+        });
+        let h_ide = s.spawn(|| {
+            let mut v = Vec::new();
+            scan_vscode_task_agent(
+                home,
+                AgentKind::Cline,
+                "saoudrizwan.claude-dev",
+                tree,
+                now,
+                &mut v,
+            );
+            scan_vscode_task_agent(
+                home,
+                AgentKind::RooCode,
+                "rooveterinaryinc.roo-cline",
+                tree,
+                now,
+                &mut v,
+            );
+            scan_ide_workspace_storage(home, AgentKind::Cursor, "Cursor", tree, now, &mut v);
+            scan_ide_workspace_storage(home, AgentKind::Windsurf, "Windsurf", tree, now, &mut v);
+            scan_zed(home, tree, now, &mut v);
+            v
+        });
+
+        let mut all = Vec::new();
+        for h in [h_claude, h_codex, h_ag, h_omp, h_pi, h_oc, h_ide] {
+            if let Ok(mut v) = h.join() {
+                all.append(&mut v);
+            }
+        }
+        all
+    });
 
     // Sort largest first, then newest first for stable presentation.
     entries.sort_by(|a, b| {
@@ -810,13 +841,22 @@ fn scan_antigravity(
                 let mut total_bytes = measure_path(&conv_dir_str, tree);
                 let mut modified = newest_mtime(&conv_dir, 3);
 
-                // Include matching serialized conversation & annotation files if present.
+                // Include matching serialized conversation & annotation files if present (single stat).
                 for (subdir, ext) in [("conversations", "pb"), ("annotations", "pbtxt")] {
                     let sibling = format!("{root}/{subdir}/{conv_id}.{ext}");
-                    let sp = Path::new(&sibling);
-                    if sp.is_file() && !is_protected_agent_path(&sibling) {
-                        total_bytes += measure_path(&sibling, tree);
-                        modified = modified.max(file_mtime(sp));
+                    if let Ok(md) = std::fs::symlink_metadata(&sibling)
+                        && !md.file_type().is_symlink()
+                        && md.is_file()
+                        && !is_protected_agent_path(&sibling)
+                    {
+                        let allocated = md.blocks().saturating_mul(512);
+                        total_bytes += if allocated > 0 { allocated } else { md.len() };
+                        let m = md
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(0.0, |d| d.as_secs_f64());
+                        modified = modified.max(m);
                         action_paths.push(sibling);
                     }
                 }
@@ -1229,12 +1269,13 @@ fn decode_omp_project_dir(encoded: &str, home: &str) -> Option<String> {
     Some(format!("{home}/{}", trimmed.replace('-', "/")))
 }
 
-fn scan_pi(home: &str, tree: Option<&ScanTree>, now: f64, out: &mut Vec<AgentSessionEntry>) {
+fn scan_pi(home: &str, _tree: Option<&ScanTree>, now: f64, out: &mut Vec<AgentSessionEntry>) {
     let root = format!("{home}/.pi/agent");
     if !Path::new(&root).is_dir() {
         return;
     }
 
+    let mut decoded_parent_cache: HashMap<String, Option<String>> = HashMap::new();
     for (sub, ephemeral) in [("sessions", false), ("ephemeral-sessions", true)] {
         let dir = format!("{root}/{sub}");
         let mut files = Vec::new();
@@ -1244,18 +1285,32 @@ fn scan_pi(home: &str, tree: Option<&ScanTree>, now: f64, out: &mut Vec<AgentSes
             if is_protected_agent_path(&file_str) {
                 continue;
             }
-            let bytes = measure_path(&file_str, tree);
+            let Ok(md) = std::fs::symlink_metadata(&file) else {
+                continue;
+            };
+            if md.file_type().is_symlink() || !md.is_file() {
+                continue;
+            }
+            let allocated = md.blocks().saturating_mul(512);
+            let bytes = if allocated > 0 { allocated } else { md.len() };
             if bytes == 0 {
                 continue;
             }
-            let modified = file_mtime(&file);
+            let modified = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0.0, |d| d.as_secs_f64());
             let meta = peek_jsonl_metadata(&file);
-            let parent_encoded = file
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                .and_then(|n| decode_claude_project_dir(n, home));
-            let project_path = meta.cwd.or(parent_encoded);
+            let project_path = meta.cwd.or_else(|| {
+                let parent_name = file.parent()?.file_name()?.to_str()?;
+                if let Some(cached) = decoded_parent_cache.get(parent_name) {
+                    return cached.clone();
+                }
+                let decoded = decode_claude_project_dir(parent_name, home);
+                decoded_parent_cache.insert(parent_name.to_string(), decoded.clone());
+                decoded
+            });
             let project_exists = project_path.as_deref().map(path_exists);
             let stem = file
                 .file_stem()

@@ -1119,13 +1119,14 @@ impl CategoryView {
                                 }),
                         ),
                     )
-                    // Optional large-file thumbnail.
+                    // Optional large-file thumbnail (decoded off the UI main thread).
                     .when_some(lf_icon, |d, ic| {
                         d.child(file_thumbnail(
                             &item.path,
                             px(30.),
                             ic,
                             kind_color(ThingKind::LargeFile),
+                            cx,
                         ))
                     })
                     // Label, tier pill, reason, path, app data paths, warnings.
@@ -1260,7 +1261,7 @@ impl Render for CategoryView {
         }
         let q = self.query.trim().to_lowercase();
         let (
-            mut things,
+            things,
             all_things,
             selection,
             plan,
@@ -1271,17 +1272,19 @@ impl Render for CategoryView {
             helper_state,
         ) = {
             let m = self.model.read(cx);
-            let things: Vec<Thing> = m
-                .things_of(self.kind)
-                .into_iter()
+            let mut things: Vec<Thing> = m
+                .things_slice()
+                .iter()
                 .filter(|t| {
-                    q.is_empty()
-                        || t.title.to_lowercase().contains(&q)
-                        || t.path
-                            .as_deref()
-                            .is_some_and(|p| p.to_lowercase().contains(&q))
-                        || t.items.iter().any(|i| i.label.to_lowercase().contains(&q))
+                    t.kind == self.kind
+                        && (q.is_empty()
+                            || t.title.to_lowercase().contains(&q)
+                            || t.path
+                                .as_deref()
+                                .is_some_and(|p| p.to_lowercase().contains(&q))
+                            || t.items.iter().any(|i| i.label.to_lowercase().contains(&q)))
                 })
+                .cloned()
                 .collect();
             let helper_state = m
                 .helper
@@ -1291,6 +1294,27 @@ impl Render for CategoryView {
                     (h.state == crate::helper::State::On, h.available)
                 })
                 .unwrap_or((false, false));
+            match self.sort_by {
+                SortBy::Size => {
+                    things.sort_by_cached_key(|t| {
+                        (std::cmp::Reverse(t.reclaimable()), std::cmp::Reverse(t.bytes))
+                    });
+                }
+                SortBy::Oldest => {
+                    things.sort_by_cached_key(|t| {
+                        (
+                            t.last_active.is_none(),
+                            t.last_active.map(f64::to_bits).unwrap_or(u64::MAX),
+                            std::cmp::Reverse(t.reclaimable()),
+                        )
+                    });
+                }
+                SortBy::Name => {
+                    things.sort_by_cached_key(|t| {
+                        (t.title.to_lowercase(), std::cmp::Reverse(t.reclaimable()))
+                    });
+                }
+            }
             (
                 things,
                 if self.show_selected_drawer {
@@ -1307,28 +1331,6 @@ impl Render for CategoryView {
                 helper_state,
             )
         };
-
-        match self.sort_by {
-            SortBy::Size => {} // `things_of` already sorts by reclaimable desc, bytes desc
-            SortBy::Oldest => {
-                things.sort_by(|a, b| match (a.last_active, b.last_active) {
-                    (Some(da), Some(db)) => da
-                        .total_cmp(&db)
-                        .then_with(|| b.reclaimable().cmp(&a.reclaimable())),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => b.reclaimable().cmp(&a.reclaimable()),
-                });
-            }
-            SortBy::Name => {
-                things.sort_by(|a, b| {
-                    a.title
-                        .to_lowercase()
-                        .cmp(&b.title.to_lowercase())
-                        .then_with(|| b.reclaimable().cmp(&a.reclaimable()))
-                });
-            }
-        }
 
         let kind = self.kind;
         let wait_reason = match &phase {

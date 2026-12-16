@@ -105,13 +105,6 @@ impl TreemapView {
         }
     }
 
-    fn things(&self, cx: &App) -> Vec<Thing> {
-        match &self.disk {
-            Some(d) => d.read(cx).things(),
-            None => self.model.read(cx).things(),
-        }
-    }
-
     fn revision(&self, cx: &App) -> u64 {
         match &self.disk {
             Some(d) => d.read(cx).tree_revision,
@@ -183,20 +176,22 @@ impl TreemapView {
         });
     }
 
-    fn found(&self, path: &str, things: &[Thing]) -> Vec<(Thing, ReclaimItem)> {
-        Report::items_at(path, things)
+    fn found_at(&self, path: &str, cx: &App) -> Vec<(Thing, ReclaimItem)> {
+        match &self.disk {
+            Some(d) => Report::items_at(path, d.read(cx).things_slice()),
+            None => Report::items_at(path, self.model.read(cx).things_slice()),
+        }
     }
 
     fn preview_card(
         &self,
         r: &TmRect,
         tree: &ScanTree,
-        things: &[Thing],
         demo: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let path = tree.path(r.id);
-        let found = self.found(&path, things);
+        let found = self.found_at(&path, cx);
         let unlisted = l(
             "这一项没有在这几类里列出，可以在访达里处理",
             "Not in any list here; you can handle it in Finder",
@@ -802,10 +797,9 @@ impl Render for TreemapView {
             })
             .collect();
 
-        let preview = picked.as_ref().map(|p| {
-            let things = self.things(cx);
-            self.preview_card(p, &tree, &things, demo, cx)
-        });
+        let preview = picked
+            .as_ref()
+            .map(|p| self.preview_card(p, &tree, demo, cx));
 
         div()
             .size_full()

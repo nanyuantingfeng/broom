@@ -1,7 +1,7 @@
-//! Bounded, zero-leak cached macOS app icons (direct 64x64 BGRA CoreGraphics rasterization)
-//! and small file thumbnails, with crisp fallback symbol tiles.
+//! Bounded LRU cached macOS app icons (direct 64x64 BGRA CoreGraphics rasterization)
+//! and async off-main-thread file thumbnails, with crisp fallback symbol tiles.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui_kit::assets::IconName;
@@ -14,11 +14,53 @@ use objc2_core_graphics::{
 use crate::views::components::icon_px;
 
 const ICON_PX: usize = 64;
-const MAX_ICON_CACHE: usize = 128;
-const MAX_THUMB_CACHE: usize = 64;
+const MAX_ICON_CACHE: usize = 512;
+const MAX_THUMB_CACHE: usize = 128;
 
-static ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<RenderImage>>>>> = OnceLock::new();
-static THUMB_CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<RenderImage>>>>> = OnceLock::new();
+struct LruImageCache {
+    cap: usize,
+    tick: u64,
+    entries: HashMap<String, (Option<Arc<RenderImage>>, u64)>,
+}
+
+impl LruImageCache {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            tick: 0,
+            entries: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<Option<Arc<RenderImage>>> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.1 = self.tick;
+        Some(entry.0.clone())
+    }
+
+    fn insert(&mut self, key: String, val: Option<Arc<RenderImage>>) {
+        if self.entries.len() >= self.cap && !self.entries.contains_key(&key) {
+            // Evict only the oldest 25% so large lists never thrash the entire cache.
+            let evict_count = (self.cap / 4).max(1);
+            let mut order: Vec<(String, u64)> = self
+                .entries
+                .iter()
+                .map(|(k, (_, t))| (k.clone(), *t))
+                .collect();
+            order.sort_unstable_by_key(|(_, t)| *t);
+            for (old_k, _) in order.into_iter().take(evict_count) {
+                self.entries.remove(&old_k);
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.entries.insert(key, (val, self.tick));
+    }
+}
+
+static ICON_CACHE: OnceLock<Mutex<LruImageCache>> = OnceLock::new();
+static THUMB_CACHE: OnceLock<Mutex<LruImageCache>> = OnceLock::new();
+static THUMB_IN_FLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 /// Whether the path exists (an app that is gone shows a fallback tile instead).
 pub fn exists(path: &str) -> bool {
@@ -34,18 +76,20 @@ fn rgba_to_render_image(mut img: image::RgbaImage) -> Option<Arc<RenderImage>> {
 }
 
 /// Loads and caches Finder's real icon for an app or file path on macOS.
+/// Checks path existence only on cache miss and caches negative hits to avoid per-frame `stat()`.
 pub fn cached_app_icon(path: &str) -> Option<Arc<RenderImage>> {
-    let cache = ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock()
+    let cache = ICON_CACHE.get_or_init(|| Mutex::new(LruImageCache::new(MAX_ICON_CACHE)));
+    if let Ok(mut guard) = cache.lock()
         && let Some(hit) = guard.get(path)
     {
-        return hit.clone();
+        return hit;
     }
-    let decoded = decode_nsworkspace_icon(path);
+    let decoded = if exists(path) {
+        decode_nsworkspace_icon(path)
+    } else {
+        None
+    };
     if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= MAX_ICON_CACHE {
-            guard.clear();
-        }
         guard.insert(path.to_string(), decoded.clone());
     }
     decoded
@@ -100,7 +144,6 @@ pub fn app_icon_tile(
 ) -> AnyElement {
     if !demo
         && let Some(p) = path
-        && exists(p)
         && let Some(render_img) = cached_app_icon(p)
     {
         return div()
@@ -161,15 +204,17 @@ pub fn large_file_icon(id: &str) -> IconName {
     }
 }
 
-/// A file's thumbnail: cached small decoded image if readable, otherwise a tinted Lucide symbol tile.
-pub fn file_thumbnail(
+/// A file's thumbnail: returns the cached thumbnail immediately if decoded, otherwise triggers
+/// background off-main-thread decoding and shows a crisp Lucide symbol tile until ready.
+pub fn file_thumbnail<V: 'static>(
     path: &Option<String>,
     side: Pixels,
     icon: IconName,
     tint: Rgba,
+    cx: &mut Context<V>,
 ) -> AnyElement {
     if let Some(p) = path
-        && let Some(render_img) = cached_thumb(p)
+        && let Some(render_img) = cached_thumb_async(p, cx)
     {
         return div()
             .size(side)
@@ -191,35 +236,67 @@ pub fn file_thumbnail(
         .into_any_element()
 }
 
-fn cached_thumb(path: &str) -> Option<Arc<RenderImage>> {
-    // Only decode modest-sized image files (<= 32 MB) to avoid memory spikes on giant RAW/PSD/PNGs.
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())?;
-    if !matches!(
-        ext.as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff"
-    ) {
+fn is_thumb_ext(path: &str) -> bool {
+    let Some(ext) = std::path::Path::new(path).extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    ext.eq_ignore_ascii_case("png")
+        || ext.eq_ignore_ascii_case("jpg")
+        || ext.eq_ignore_ascii_case("jpeg")
+        || ext.eq_ignore_ascii_case("gif")
+        || ext.eq_ignore_ascii_case("webp")
+        || ext.eq_ignore_ascii_case("bmp")
+        || ext.eq_ignore_ascii_case("tif")
+        || ext.eq_ignore_ascii_case("tiff")
+}
+
+fn cached_thumb_async<V: 'static>(path: &str, cx: &mut Context<V>) -> Option<Arc<RenderImage>> {
+    if !is_thumb_ext(path) {
         return None;
     }
-    let cache = THUMB_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock()
+    let cache = THUMB_CACHE.get_or_init(|| Mutex::new(LruImageCache::new(MAX_THUMB_CACHE)));
+    if let Ok(mut guard) = cache.lock()
         && let Some(hit) = guard.get(path)
     {
-        return hit.clone();
+        return hit;
     }
-    let decoded = std::fs::metadata(path)
-        .ok()
-        .filter(|m| m.len() <= 32 * 1024 * 1024)
-        .and_then(|_| image::ImageReader::open(path).ok())
-        .and_then(|r| r.decode().ok())
-        .and_then(|img| rgba_to_render_image(img.thumbnail(64, 64).to_rgba8()));
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= MAX_THUMB_CACHE {
-            guard.clear();
-        }
-        guard.insert(path.to_string(), decoded.clone());
+    // Kick off off-main-thread decode once per path and redraw the owning view when ready.
+    let in_flight = THUMB_IN_FLIGHT.get_or_init(|| Mutex::new(HashSet::new()));
+    let should_spawn = in_flight
+        .lock()
+        .map(|mut set| set.insert(path.to_string()))
+        .unwrap_or(false);
+    if should_spawn {
+        let path_owned = path.to_string();
+        cx.spawn(async move |this, cx| {
+            let p_bg = path_owned.clone();
+            let decoded = cx
+                .background_spawn(async move {
+                    std::fs::metadata(&p_bg)
+                        .ok()
+                        .filter(|m| m.len() <= 32 * 1024 * 1024)
+                        .and_then(|_| image::ImageReader::open(&p_bg).ok())
+                        .and_then(|r| r.decode().ok())
+                        .and_then(|img| rgba_to_render_image(img.thumbnail(64, 64).to_rgba8()))
+                })
+                .await;
+            if let Ok(mut guard) = THUMB_CACHE
+                .get_or_init(|| Mutex::new(LruImageCache::new(MAX_THUMB_CACHE)))
+                .lock()
+            {
+                guard.insert(path_owned.clone(), decoded.clone());
+            }
+            if let Ok(mut set) = THUMB_IN_FLIGHT
+                .get_or_init(|| Mutex::new(HashSet::new()))
+                .lock()
+            {
+                set.remove(&path_owned);
+            }
+            if decoded.is_some() {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
+        })
+        .detach();
     }
-    decoded
+    None
 }

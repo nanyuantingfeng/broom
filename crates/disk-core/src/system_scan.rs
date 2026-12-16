@@ -231,6 +231,16 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
     let installed =
         AppRecognizer::installed(&["/Applications".into(), format!("{home}/Applications")]);
     let running = guards::running_programs().unwrap_or_default();
+    // Cache `main_program_of_app` per bundle path so Info.plist is read at most once per app.
+    let mut app_open_cache: HashMap<String, bool> = HashMap::new();
+    let mut is_app_open = |app_path: &str| -> bool {
+        if let Some(&open) = app_open_cache.get(app_path) {
+            return open;
+        }
+        let open = guards::main_program_of_app(app_path, &running).is_some();
+        app_open_cache.insert(app_path.to_string(), open);
+        open
+    };
 
     let mut claimed: HashSet<String> = HashSet::new();
 
@@ -396,9 +406,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
     ];
     for &(slug, title, rels, default_app) in browser_defs {
         let app_path = paths::exists(default_app).then(|| default_app.to_string());
-        let is_open = app_path
-            .as_deref()
-            .is_some_and(|p| guards::main_program_of_app(p, &running).is_some());
+        let is_open = app_path.as_deref().is_some_and(&mut is_app_open);
         let mut items = Vec::new();
         for rel in rels.iter() {
             let p = format!("{home}/Library/Caches/{rel}");
@@ -569,30 +577,32 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
     let mut system_cache_items: Vec<ReclaimItem> = Vec::new();
     let mut system_log_items: Vec<ReclaimItem> = Vec::new();
 
+    // Pre-index installed apps by lowercase bundle ID and name to avoid O(dirs * apps) allocations.
+    let mut by_id_lower: HashMap<String, &InstalledApp> = HashMap::with_capacity(installed.len());
+    let mut by_name_lower: HashMap<String, &InstalledApp> = HashMap::with_capacity(installed.len());
+    for app in &installed {
+        if !app.id.is_empty() {
+            by_id_lower.entry(app.id.to_lowercase()).or_insert(app);
+        }
+        if !app.name.is_empty() {
+            by_name_lower.entry(app.name.to_lowercase()).or_insert(app);
+        }
+    }
     let match_installed = |folder_name: &str| -> Option<&InstalledApp> {
         let lower = folder_name.to_lowercase();
-        // 1. Exact or prefix bundle ID match (longest wins).
-        let mut best: Option<&InstalledApp> = None;
-        for app in &installed {
-            let id_l = app.id.to_lowercase();
-            if id_l.is_empty() {
-                continue;
+        // 1. Exact or dot-delimited prefix bundle ID match (longest prefix wins).
+        let mut prefix = lower.as_str();
+        loop {
+            if let Some(&app) = by_id_lower.get(prefix) {
+                return Some(app);
             }
-            let hit = lower == id_l
-                || lower
-                    .strip_prefix(&id_l)
-                    .is_some_and(|r| r.starts_with('.'));
-            if hit && best.is_none_or(|b| app.id.len() > b.id.len()) {
-                best = Some(app);
+            match prefix.rfind('.') {
+                Some(dot) => prefix = &prefix[..dot],
+                None => break,
             }
         }
-        if best.is_some() {
-            return best;
-        }
-        // 2. Exact app name match.
-        installed
-            .iter()
-            .find(|a| a.name.eq_ignore_ascii_case(folder_name))
+        // 2. Exact app name match (case-insensitive).
+        by_name_lower.get(&lower).copied()
     };
 
     // Scan ~/Library/Caches/*
@@ -604,7 +614,9 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
         let name = paths::last_component(&child);
         // Skip browser vendor folders whose specific sub-browsers we already claimed.
         if matches!(name, "Google" | "BraveSoftware" | "Microsoft Edge")
-            && claimed.iter().any(|c| c.starts_with(&format!("{child}/")))
+            && claimed
+                .iter()
+                .any(|c| c.starts_with(&child) && c.as_bytes().get(child.len()) == Some(&b'/'))
         {
             continue;
         }
@@ -613,7 +625,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
             continue;
         }
         if let Some(app) = match_installed(name) {
-            let is_open = guards::main_program_of_app(&app.path, &running).is_some();
+            let is_open = is_app_open(&app.path);
             if let Some(mut it) = delete_item(
                 "app-cache",
                 child.clone(),
@@ -768,7 +780,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
                 }
                 let cname = paths::last_component(&child);
                 if let Some(app) = matched {
-                    let is_open = guards::main_program_of_app(&app.path, &running).is_some();
+                    let is_open = is_app_open(&app.path);
                     if let Some(mut it) = delete_item(
                         tag,
                         child.clone(),
@@ -850,7 +862,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
                 )
             };
             if let Some(app) = matched {
-                let is_open = guards::main_program_of_app(&app.path, &running).is_some();
+                let is_open = is_app_open(&app.path);
                 if let Some(mut it) = delete_item(
                     "as-sub",
                     p.clone(),
@@ -1027,7 +1039,7 @@ pub fn scan(tree: Option<&ScanTree>) -> SystemScanReport {
     }
 
     // Broken user LaunchAgents (executable gone).
-    let broken_agents: Vec<ReclaimItem> = startup::broken_user_agents()
+    let broken_agents: Vec<ReclaimItem> = startup::broken_user_agents_with(&installed)
         .into_iter()
         .filter_map(|a| {
             let b = measure_path(&a.path, tree).max(4096);

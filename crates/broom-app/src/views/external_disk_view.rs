@@ -713,14 +713,11 @@ impl Render for ExternalDiskView {
                 );
             }
             for kind in [ThingKind::Project, ThingKind::Media] {
-                let mut things: Vec<Thing> = all_things
-                    .iter()
-                    .filter(|t| t.kind == kind)
-                    .cloned()
-                    .collect();
-                things.sort_by_key(|t| std::cmp::Reverse(t.reclaimable()));
+                let mut things: Vec<&Thing> =
+                    all_things.iter().filter(|t| t.kind == kind).collect();
+                things.sort_by_cached_key(|t| std::cmp::Reverse(t.reclaimable()));
                 if !things.is_empty() {
-                    let group_total: u64 = things.iter().map(Thing::reclaimable).sum();
+                    let group_total: u64 = things.iter().map(|t| t.reclaimable()).sum();
                     let group_rows: Vec<AnyElement> = things
                         .iter()
                         .map(|t| self.thing_row(t, &selection, demo, cx))

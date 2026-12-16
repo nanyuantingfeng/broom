@@ -415,26 +415,30 @@ impl AgentSessionsView {
             }
         }
 
-        // Sort groups: in ByProject, float orphan groups first, then largest; otherwise by size/recent.
-        groups.sort_by(|a, b| {
+        // Precompute per-group sort keys once (O(E)) instead of recomputing inside O(G log G) comparator.
+        let mut keyed: Vec<(SessionGroup, u64, f64)> = groups
+            .into_iter()
+            .map(|g| {
+                let total = g.total_bytes(companion_tab);
+                let max_mod = g.entries.iter().map(|e| e.modified).fold(0.0f64, f64::max);
+                (g, total, max_mod)
+            })
+            .collect();
+        keyed.sort_by(|(a, a_bytes, a_mod), (b, b_bytes, b_mod)| {
             let orphan_ord = if self.tab == ViewTab::ByProject {
                 b.is_orphan_group.cmp(&a.is_orphan_group)
             } else {
                 std::cmp::Ordering::Equal
             };
             orphan_ord.then_with(|| match self.sort {
-                SortMode::Size => b
-                    .total_bytes(companion_tab)
-                    .cmp(&a.total_bytes(companion_tab)),
-                SortMode::Recent => {
-                    let am = a.entries.iter().map(|e| e.modified).fold(0.0f64, f64::max);
-                    let bm = b.entries.iter().map(|e| e.modified).fold(0.0f64, f64::max);
-                    bm.partial_cmp(&am).unwrap_or(std::cmp::Ordering::Equal)
-                }
+                SortMode::Size => b_bytes.cmp(a_bytes),
+                SortMode::Recent => b_mod
+                    .partial_cmp(a_mod)
+                    .unwrap_or(std::cmp::Ordering::Equal),
             })
         });
 
-        groups
+        keyed.into_iter().map(|(g, _, _)| g).collect()
     }
 }
 

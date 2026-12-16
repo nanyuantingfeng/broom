@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-16
+
+### Changed
+- **Scanner & core engine performance (`disk-core`)**:
+  - Reused per-worker 128 KiB `getattrlistbulk` scratch buffers (`sys.rs`, `fastscan.rs`, `live_index.rs`), borrowed UTF-8 filenames in the `read_dir` hot loop, and replaced allocating extension checks with zero-alloc `eq_ignore_ascii_case`.
+  - Streamed `Tree::load` chunk-by-chunk to cut peak RSS by ~250–350 MB, aligned shard locks to 64-byte cache lines, fixed missing `pending == 0` condvar wakeups, and replaced the 100ms progress-thread sleep with a panic-safe condvar guard.
+  - Deduplicated `AppRecognizer::installed()` calls (4× → 1× in `recognize::all()`, 2× → 1× in `system_scan::scan()`), pre-indexed `ActivityIndex::batch_project_activity` ($O(P^2 \cdot A \cdot D) \to O(P + A \cdot D)$), buffered MKV/WebM and MP4 `stts` parsers (`frames.rs`), parallelized dev-cache probes and AI agent session scanners, batched `refine_shared`, and tuned SQLite (`synchronous=NORMAL`, `busy_timeout=5000`, `prepare_cached`, journal indexes, single-open `SnapshotDb`).
+  - Eliminated redundant ~250 MB index rewrites in `broom` CLI when `changed == 0` and removed per-call `format!`/`statfs` overhead in `firmlinks`, `privacy`, and `guards`.
+- **GPUI rendering & cache performance (`broom-app`)**:
+  - Eliminated the 2-second idle redraw storm and 5-second menubar rebuild by moving `external_volumes()` to background threads and notifying only when volumes or UI-visible state actually change.
+  - Replaced full-clear icon/thumbnail cache eviction (`thumbnail.rs`) with bounded LRU caches (512 icons / 128 thumbnails), eliminated per-frame `stat()` calls on cache hits, and moved large-file thumbnail decoding off the UI main thread.
+  - Added 500ms TTL caching for `reduce_transparency()`, removed per-frame `Vec<Thing>` deep clones across `ExternalDisk`, `TreemapView`, `CategoryView`, `SystemScanView`, and `AgentSessionsView`, and eliminated redundant `AppModel` notifications during opacity slider drag.
+
+### Fixed
+- **Memory leaks, FFI safety, and lifecycle bugs**:
+  - Fixed FSEvents teardown Use-After-Free race (`live_index.rs`) using `Arc<WatcherState>` with `FSEventStreamContext` retain/release callbacks; added `LiveIndex::reset_after_compact()` to prevent stale `NodeID` panics/corruption after `Tree::compact()`, and pruned detached nodes from `slowness`.
+  - Fixed CoreFoundation type-confusion UB on `kMDItemWhereFroms` (`CFArray<CFString>`, not `CFArray<CFURL>`) and merged duplicate `MDItem` Spotlight IPC calls (`insights.rs`, `large_file.rs`).
+  - Restored previous ObjC `protocol_t` pointer on verification failure (`privileged.rs`), added missing `autoreleasepool` scopes on background threads (`privileged.rs`, `update.rs`), and replaced unchecked `NSUserDefaults` casts with safe `downcast` (`updater.rs`, `preferences.rs`).
+  - Freed ejected external disk `ScanTree`s by pruning `RootView.external_views`, clearing `AppModel.clean_disk`, and cancelling `ExternalDisk.cancel_scan`; added `Cancellation` for `AppModel::rescan()`.
+  - Drained coalesced FSEvents wakeups in `AppModel::live_loop`, replaced unbounded `Updater.tasks` with bounded task slots (and fixed `State::Ready` relaunch transition), unblocked `stop_clean` when a force-quit prompt is pending, fixed immediate `Task` cancellation in `CommandLineTool::run`, added process-group cleanup + output cap in `shell::run_full`, and made the CLI `SIGINT` handler async-signal-safe.
+
 ## [0.0.4] - 2026-12-16
 
 ### Added

@@ -82,6 +82,7 @@ impl SharedAccounting {
         recs.sort_by_key(|r| (r.0, r.1));
         let mut groups = Vec::new();
         let mut members = Vec::new();
+        let mut per_root: Vec<(i32, i32)> = Vec::new();
         let mut i = 0;
         while i < recs.len() {
             let mut j = i;
@@ -89,7 +90,7 @@ impl SharedAccounting {
                 j += 1;
             }
             let is_hard_link = recs[i].0 & HL_TAG != 0;
-            let mut per_root: HashMap<i32, i32> = HashMap::new();
+            per_root.clear();
             let mut last_ino = 0;
             for (offset, rec) in recs[i..j].iter().enumerate() {
                 // Clones count distinct inodes; plain hard links count names.
@@ -97,11 +98,15 @@ impl SharedAccounting {
                     continue;
                 }
                 last_ino = rec.1;
-                *per_root.entry(rec.4).or_insert(0) += 1;
+                if let Some(slot) = per_root.iter_mut().find(|(r, _)| *r == rec.4) {
+                    slot.1 += 1;
+                } else {
+                    per_root.push((rec.4, 1));
+                }
             }
             let start = members.len();
             let count = per_root.len();
-            members.extend(per_root);
+            members.extend_from_slice(&per_root);
             groups.push(Group {
                 alloc: recs[i].2,
                 refs: recs[i].3,

@@ -139,11 +139,7 @@ fn spawn_main_window(
             cx.activate(true);
             window.activate_window();
         }
-        let view = cx.new(|cx| {
-            cx.subscribe(&model, |_, _, _, cx| cx.notify()).detach();
-            cx.subscribe(&updater, |_, _, _, cx| cx.notify()).detach();
-            RootView::new(model, updater, hidden, cx)
-        });
+        let view = cx.new(|cx| RootView::new(model, updater, hidden, cx));
         // Override gpui-component RootPlugin's default opaque `tokens.background` fill so macOS
         // `WindowBackgroundAppearance::Blurred` actually shines through our glass surfaces.
         cx.new(|cx| gpui_kit::base::Root::new(view, window, cx).bg(transparent_black()))

@@ -63,9 +63,12 @@ impl SettingsView {
         cx.subscribe(&opacity_slider, |this, _, ev: &SliderEvent, cx| match ev {
             SliderEvent::Change(val) => {
                 let pct = WindowOpacity::clamp_pct(val.end().round() as u8);
+                if pct == this.opacity_pct {
+                    return;
+                }
                 this.opacity_pct = pct;
+                // `set_live` refreshes window paint directly without notifying AppModel observers.
                 WindowOpacity::set_live(pct, cx);
-                this.model.update(cx, |_, cx| cx.notify());
                 cx.notify();
             }
             SliderEvent::Release(val) => {
@@ -73,7 +76,6 @@ impl SettingsView {
                 this.opacity_pct = pct;
                 WindowOpacity::save(pct);
                 WindowOpacity::set_live(pct, cx);
-                this.model.update(cx, |_, cx| cx.notify());
                 cx.notify();
             }
         })

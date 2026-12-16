@@ -96,6 +96,8 @@ impl Store {
         let db = rusqlite::Connection::open(url).map_err(|e| StoreError(e.to_string()))?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            PRAGMA busy_timeout=5000;
             CREATE TABLE IF NOT EXISTS history(
                 day TEXT NOT NULL, thing_id TEXT NOT NULL, kind TEXT NOT NULL,
                 title TEXT NOT NULL, bytes INTEGER NOT NULL, reclaimable INTEGER NOT NULL,
@@ -106,7 +108,9 @@ impl Store {
                 id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, action TEXT NOT NULL,
                 item_id TEXT NOT NULL, path TEXT, command TEXT, estimated INTEGER NOT NULL,
                 free_before INTEGER NOT NULL, free_after INTEGER NOT NULL, restore TEXT,
-                status TEXT NOT NULL, detail TEXT);",
+                status TEXT NOT NULL, detail TEXT);
+            CREATE INDEX IF NOT EXISTS idx_journal_ts ON journal(ts DESC);
+            CREATE INDEX IF NOT EXISTS idx_journal_status_path ON journal(status, path);",
         )
         .map_err(|e| StoreError(e.to_string()))?;
         Ok(Store { db: Mutex::new(db) })
@@ -125,7 +129,9 @@ impl Store {
 
     pub fn run(&self, sql: &str, args: &[Value]) -> Result<(), StoreError> {
         let db = self.db();
-        let mut st = db.prepare(sql).map_err(|e| StoreError(e.to_string()))?;
+        let mut st = db
+            .prepare_cached(sql)
+            .map_err(|e| StoreError(e.to_string()))?;
         for (i, a) in args.iter().enumerate() {
             st.raw_bind_parameter(i + 1, a)
                 .map_err(|e| StoreError(e.to_string()))?;
@@ -138,7 +144,9 @@ impl Store {
     pub fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Vec<Value>>, StoreError> {
         use rusqlite::types::ValueRef;
         let db = self.db();
-        let mut st = db.prepare(sql).map_err(|e| StoreError(e.to_string()))?;
+        let mut st = db
+            .prepare_cached(sql)
+            .map_err(|e| StoreError(e.to_string()))?;
         let n = st.column_count();
         for (i, a) in args.iter().enumerate() {
             st.raw_bind_parameter(i + 1, a)

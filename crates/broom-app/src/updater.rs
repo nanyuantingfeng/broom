@@ -47,7 +47,8 @@ pub struct Updater {
     /// A version that failed its checks or its install: the background leaves it alone.
     gave_up_on: Option<AppVersion>,
     model: Option<WeakEntity<AppModel>>,
-    tasks: Vec<Task<()>>,
+    poll_task: Option<Task<()>>,
+    work_task: Option<Task<()>>,
 }
 
 impl EventEmitter<()> for Updater {}
@@ -62,7 +63,8 @@ fn defaults() -> Retained<NSUserDefaults> {
 fn get_bool(key: &str) -> Option<bool> {
     defaults()
         .objectForKey(&NSString::from_str(key))
-        .map(|o| unsafe { Retained::cast_unchecked::<objc2_foundation::NSNumber>(o) }.boolValue())
+        .and_then(|o| o.downcast::<objc2_foundation::NSNumber>().ok())
+        .map(|n| n.boolValue())
 }
 
 fn set_bool(key: &str, v: bool) {
@@ -72,7 +74,8 @@ fn set_bool(key: &str, v: bool) {
 fn get_date(key: &str) -> Option<f64> {
     defaults()
         .objectForKey(&NSString::from_str(key))
-        .map(|o| unsafe { Retained::cast_unchecked::<NSDate>(o) }.timeIntervalSince1970())
+        .and_then(|o| o.downcast::<NSDate>().ok())
+        .map(|d| d.timeIntervalSince1970())
 }
 
 fn set_date(key: &str, v: f64) {
@@ -108,7 +111,8 @@ impl Updater {
             next_check: now(),
             gave_up_on: None,
             model: None,
-            tasks: Vec::new(),
+            poll_task: None,
+            work_task: None,
         }
     }
 
@@ -175,7 +179,7 @@ impl Updater {
                     .await;
             }
         });
-        self.tasks.push(task);
+        self.poll_task = Some(task);
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -271,7 +275,7 @@ impl Updater {
                 .ok();
             }
         });
-        self.tasks.push(task);
+        self.work_task = Some(task);
     }
 
     fn offer_or_download(&mut self, r: Release, user_initiated: bool, cx: &mut Context<Self>) {
@@ -337,7 +341,7 @@ impl Updater {
             })
             .ok();
         });
-        self.tasks.push(task);
+        self.work_task = Some(task);
     }
 
     /// The card's and the alert's button: download if needed, install, reopen.
@@ -355,8 +359,8 @@ impl Updater {
         match self.state.clone() {
             State::Available(r) => self.download(r, true, cx),
             State::Ready(..) => {
+                self.relaunch_pending = true;
                 self.install(true, cx);
-                self.relaunch(cx);
             }
             _ => self.relaunch(cx),
         }
@@ -379,15 +383,19 @@ impl Updater {
                     u.state = State::Installed(r.clone());
                     u.problem = None;
                     cx.notify();
+                    if u.relaunch_pending {
+                        u.relaunch(cx);
+                    }
                 }
                 Err(e) => {
+                    u.relaunch_pending = false;
                     u.state = State::Available(r.clone());
                     u.note(e, &r, asked, cx);
                 }
             })
             .ok();
         });
-        self.tasks.push(task);
+        self.work_task = Some(task);
     }
 
     /// Reopens as the installed version, after any scan or cleanup in progress. Reopened with no

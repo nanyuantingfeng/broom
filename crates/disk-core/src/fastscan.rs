@@ -5,8 +5,10 @@
 //! Every mutable field is an atomic, because worker threads fold collapsed subtrees into one
 //! node, and the live index changes the tree under readers in the app.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -935,12 +937,18 @@ impl Tree {
         (order, map)
     }
 
-    /// Loads a snapshot an earlier run saved. Any other format is rejected, so the next launch
-    /// does one full scan instead of misreading it.
+    /// Loads a snapshot an earlier run saved. Streams fixed-size node records chunk-by-chunk
+    /// so peak RSS stays close to the final `Tree` size instead of holding the whole file twice.
     pub fn load(path: &Path) -> std::io::Result<Tree> {
         let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a Broom index");
-        let bytes = std::fs::read(path)?;
-        let h = bytes.get(..HEADER_LEN).ok_or_else(bad)?;
+        let file = File::open(path)?;
+        let file_len = file.metadata()?.len() as usize;
+        if file_len < HEADER_LEN {
+            return Err(bad());
+        }
+        let mut reader = BufReader::with_capacity(256 * 1024, file);
+        let mut h = [0u8; HEADER_LEN];
+        reader.read_exact(&mut h).map_err(|_| bad())?;
         if &h[0..8] != MAGIC {
             return Err(bad());
         }
@@ -948,6 +956,14 @@ impl Tree {
         let rec_size = u32::from_le_bytes(h[12..16].try_into().expect("4 bytes")) as usize;
         let names_len = u64::from_le_bytes(h[16..24].try_into().expect("8 bytes")) as usize;
         if rec_size != NODE_REC || n > MAX_CHUNKS * CHUNK_SIZE {
+            return Err(bad());
+        }
+        let nodes_bytes = n.checked_mul(NODE_REC).ok_or_else(bad)?;
+        let total_needed = HEADER_LEN
+            .checked_add(nodes_bytes)
+            .and_then(|x| x.checked_add(names_len))
+            .ok_or_else(bad)?;
+        if file_len < total_needed {
             return Err(bad());
         }
         let gu64 = |o: usize| u64::from_le_bytes(h[o..o + 8].try_into().expect("8 bytes"));
@@ -964,20 +980,25 @@ impl Tree {
             events_uuid: h[96..112].try_into().expect("16 bytes"),
             detached: gu64(112),
         };
-        let nodes_bytes = n * NODE_REC;
-        let recs = bytes
-            .get(HEADER_LEN..HEADER_LEN + nodes_bytes)
-            .ok_or_else(bad)?;
-        let names = bytes
-            .get(HEADER_LEN + nodes_bytes..HEADER_LEN + nodes_bytes + names_len)
-            .ok_or_else(bad)?;
 
-        // Populate chunks directly in place (no intermediate Vec<Node> doubling peak RSS).
+        // Read the compact names blob (~10-15% of file size) first, then stream node records
+        // chunk-by-chunk (~688 KiB per chunk) instead of reading the entire file into RAM.
+        reader.seek(SeekFrom::Start((HEADER_LEN + nodes_bytes) as u64))?;
+        let mut names = vec![0u8; names_len];
+        reader.read_exact(&mut names).map_err(|_| bad())?;
+        reader.seek(SeekFrom::Start(HEADER_LEN as u64))?;
+
         let t = Tree::new();
-        let rec_chunks = recs.as_chunks::<NODE_REC>().0;
-        for (ci, slice) in rec_chunks.chunks(CHUNK_SIZE).enumerate() {
+        let mut rec_buf = vec![0u8; CHUNK_SIZE * NODE_REC];
+        let mut remaining = n;
+        let mut ci = 0usize;
+        while remaining > 0 {
+            let take = remaining.min(CHUNK_SIZE);
+            let slice_bytes = &mut rec_buf[..take * NODE_REC];
+            reader.read_exact(slice_bytes).map_err(|_| bad())?;
+            let rec_chunks = slice_bytes.as_chunks::<NODE_REC>().0;
             let mut chunk: Vec<Node> = Vec::with_capacity(CHUNK_SIZE);
-            for r in slice {
+            for r in rec_chunks {
                 let rec = Rec(*r);
                 let name_off = rec.u32(5) as usize;
                 let start = names.get(name_off..).ok_or_else(bad)?;
@@ -1013,6 +1034,8 @@ impl Tree {
             }
             chunk.resize_with(CHUNK_SIZE, Node::default);
             let _ = t.chunks[ci].set(chunk.into_boxed_slice());
+            ci += 1;
+            remaining -= take;
         }
         t.count.store(n as u32, Ordering::Relaxed);
         *t.stats.lock().expect("stats lock") = stats;
@@ -1114,6 +1137,17 @@ pub struct Listing {
 
 /// Lists one directory. `dev` (when not 0) is the device it must be on: another one is `EXDEV`.
 pub fn list_dir(path: &str, dev: u32, opts: &ScanOptions) -> std::io::Result<Listing> {
+    let mut buf = vec![0u8; sys::BULK_BUF];
+    list_dir_with_buf(path, dev, opts, &mut buf)
+}
+
+/// Same as `list_dir`, reusing a caller-owned `getattrlistbulk` scratch buffer.
+pub fn list_dir_with_buf(
+    path: &str,
+    dev: u32,
+    opts: &ScanOptions,
+    buf: &mut [u8],
+) -> std::io::Result<Listing> {
     sys::disable_dataless_materialization();
     let oflags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let file = open_path(path, oflags)
@@ -1132,6 +1166,7 @@ pub fn list_dir(path: &str, dev: u32, opts: &ScanOptions) -> std::io::Result<Lis
         None,
         None,
         0,
+        buf,
     )?;
     let name = path
         .rsplit('/')
@@ -1313,8 +1348,9 @@ pub fn ext_of(name: &str) -> Option<&str> {
     (i > 0).then(|| &name[i + 1..])
 }
 
+#[inline]
 fn ext_in(e: &str, list: &[&str]) -> bool {
-    e.len() <= 15 && list.contains(&e.to_ascii_lowercase().as_str())
+    e.len() <= 15 && list.iter().any(|x| e.eq_ignore_ascii_case(x))
 }
 
 /// The marker bit a well-known name sets on the folder that holds it.
@@ -1422,7 +1458,8 @@ fn big_threshold(opts: &ScanOptions) -> u64 {
 }
 
 /// Reads every entry of an open directory. `sink` collects every clone / hard-link member
-/// for `node` (targeted scans only).
+/// for `node` (targeted scans only). Reuses `buf` to avoid per-directory 128 KiB allocations.
+#[allow(clippy::too_many_arguments)]
 fn read_dir(
     fd: RawFd,
     mut al: libc::attrlist,
@@ -1431,11 +1468,12 @@ fn read_dir(
     shards: Option<&Shards>,
     mut sink: Option<&mut Vec<SharedRec>>,
     node: u32,
+    buf: &mut [u8],
 ) -> std::io::Result<DirScan> {
     let mut d = DirScan::default();
     let mut a = Acc::default();
     let mut markers = 0u32;
-    sys::getattrlistbulk_dir(fd, &mut al, |entry| {
+    sys::getattrlistbulk_dir_with_buf(fd, &mut al, buf, |entry| {
         let mut c = Cur {
             b: entry,
             o: 0,
@@ -1451,7 +1489,7 @@ fn read_dir(
         } else {
             0
         };
-        let name = if common & libc::ATTR_CMN_NAME != 0 {
+        let name_bytes = if common & libc::ATTR_CMN_NAME != 0 {
             let base = c.o;
             let off = c.u32() as i32;
             let len = c.u32();
@@ -1466,11 +1504,14 @@ fn read_dir(
         } else {
             None
         };
-        let name = if c.bad || err != 0 { None } else { name };
-        // The closure returns nothing; a bad entry just ends it.
-        let name = String::from_utf8_lossy(name.unwrap_or(&[])).into_owned();
+        let Some(name_bytes) = (if c.bad || err != 0 { None } else { name_bytes }) else {
+            return;
+        };
+        // Borrow UTF-8 filenames directly with zero heap allocation; only allocate when stored.
+        let name_cow: Cow<'_, str> = String::from_utf8_lossy(name_bytes);
+        let name: &str = &name_cow;
         if name.is_empty() {
-            return None::<DirScan>;
+            return;
         }
         let kind = c.u32();
         let mtime = c.u64() as i64;
@@ -1491,7 +1532,7 @@ fn read_dir(
 
         let is_dir = kind == sys::VDIR;
         if !collapsed {
-            markers |= marker_for(&name, is_dir);
+            markers |= marker_for(name, is_dir);
         }
         if is_dir {
             let mut flags = 0;
@@ -1502,15 +1543,15 @@ fn read_dir(
                 a.mtime = mtime;
             }
             d.subs.push(Subdir {
-                name,
+                name: name_cow.into_owned(),
                 flags,
                 ino,
                 mtime,
             });
-            return None;
+            return;
         }
         if kind != sys::VREG && kind != sys::VLNK {
-            return None;
+            return;
         }
         a.files += 1;
         if mtime > a.mtime {
@@ -1551,7 +1592,7 @@ fn read_dir(
             });
         }
 
-        if let Some(ext) = ext_of(&name) {
+        if let Some(ext) = ext_of(name) {
             if ext_in(ext, IMG_EXT) {
                 a.img_count += 1;
                 a.img_bytes += alloc;
@@ -1584,7 +1625,7 @@ fn read_dir(
                 fl |= F_SYMLINK;
             }
             d.bigs.push(BigFile {
-                name,
+                name: name_cow.into_owned(),
                 flags: fl,
                 ino,
                 alloc: if shared { 0 } else { alloc },
@@ -1597,7 +1638,6 @@ fn read_dir(
         } else {
             a.alloc += alloc;
         }
-        None
     })?;
     d.a = a;
     d.markers = markers;
@@ -1646,14 +1686,19 @@ impl Cancellation {
     }
 }
 
+/// Cache-line padded shard to avoid false sharing across worker threads.
+#[derive(Debug)]
+#[repr(align(64))]
+struct PaddedShard(Mutex<HashSet<u64>>);
+
 /// The 64 hash sets that tell a shared group's first member from the rest.
-struct Shards(Box<[Mutex<HashSet<u64>>; 64]>);
+struct Shards(Box<[PaddedShard; 64]>);
 
 impl Shards {
     fn new() -> Self {
         Shards(
             (0..64)
-                .map(|_| Mutex::new(HashSet::new()))
+                .map(|_| PaddedShard(Mutex::new(HashSet::new())))
                 .collect::<Vec<_>>()
                 .into_boxed_slice()
                 .try_into()
@@ -1664,6 +1709,7 @@ impl Shards {
     /// True when the key was not present.
     fn insert(&self, key: u64) -> bool {
         self.0[(mix64(key) % 64) as usize]
+            .0
             .lock()
             .expect("shard lock")
             .insert(key)
@@ -1705,6 +1751,8 @@ fn push_tasks(sh: &Shared, ts: Vec<Task>) {
 
 impl<'a> Worker<'a> {
     fn run(&self) {
+        let mut bulk_buf = vec![0u8; sys::BULK_BUF];
+        let mut local_recs = Vec::new();
         loop {
             let task = {
                 let mut q = sh_lock(&self.sh.queue);
@@ -1717,17 +1765,27 @@ impl<'a> Worker<'a> {
                         .0;
                 }
                 if self.sh.cancel.load(Ordering::Relaxed) {
-                    return;
+                    break;
                 }
                 q.0.pop()
             };
-            let Some(task) = task else { return };
-            self.process_dir(task);
-            sh_lock(&self.sh.queue).1 -= 1;
+            let Some(task) = task else { break };
+            self.process_dir(task, &mut bulk_buf, &mut local_recs);
+            let done = {
+                let mut q = sh_lock(&self.sh.queue);
+                q.1 -= 1;
+                q.1 == 0
+            };
+            if done {
+                self.sh.signal.notify_all();
+            }
+        }
+        if !local_recs.is_empty() {
+            self.recs.lock().expect("recs lock").append(&mut local_recs);
         }
     }
 
-    fn process_dir(&self, tk: Task) {
+    fn process_dir(&self, tk: Task, bulk_buf: &mut [u8], local_recs: &mut Vec<SharedRec>) {
         let tree = self.tree;
         let collapsed = tk.mode == Mode::Collapsed;
         let own = tree.node(tk.node);
@@ -1751,9 +1809,11 @@ impl<'a> Worker<'a> {
         }
         self.sh.p_dirs.fetch_add(1, Ordering::Relaxed);
 
-        let collect = self.opts.collect_shared;
-        let mut recs = self.recs.lock().expect("recs lock");
-        let sink = if collect { Some(&mut *recs) } else { None };
+        let sink = if self.opts.collect_shared {
+            Some(local_recs)
+        } else {
+            None
+        };
         let d = match read_dir(
             fd.as_raw_fd(),
             self.al,
@@ -1762,11 +1822,11 @@ impl<'a> Worker<'a> {
             Some(&self.sh.shards),
             sink,
             tk.node,
+            bulk_buf,
         ) {
             Ok(d) => d,
             Err(_) => return,
         };
-        drop(recs);
         self.sh
             .shared_unique
             .fetch_add(d.a.new_shared, Ordering::Relaxed);
@@ -2066,27 +2126,54 @@ pub fn scan(
         .collect();
 
     // A helper thread reports progress about ten times a second until the scan is over.
-    let stop = Arc::new(AtomicBool::new(false));
+    // Condvar + Drop guard guarantees instant wake (0ms tail stall) and panic safety.
+    struct MonitorGuard {
+        stop: Arc<(Mutex<bool>, Condvar)>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for MonitorGuard {
+        fn drop(&mut self) {
+            if let Ok(mut done) = self.stop.0.lock() {
+                *done = true;
+                self.stop.1.notify_all();
+            }
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+    let stop = Arc::new((Mutex::new(false), Condvar::new()));
     let monitor = progress.take().map(|mut p| {
-        let stop = Arc::clone(&stop);
+        let stop_t = Arc::clone(&stop);
         let sh = Arc::clone(&sh);
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
+        let handle = std::thread::spawn(move || {
+            let (lock, cvar) = &*stop_t;
+            let mut done = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while !*done {
+                drop(done);
                 p(ScanProgress {
                     files: sh.p_files.load(Ordering::Relaxed),
                     dirs: sh.p_dirs.load(Ordering::Relaxed),
                     bytes: sh.p_bytes.load(Ordering::Relaxed),
                     denied: sh.p_denied.load(Ordering::Relaxed),
                 });
-                std::thread::sleep(Duration::from_millis(100));
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if *guard {
+                    break;
+                }
+                done = cvar
+                    .wait_timeout(guard, Duration::from_millis(100))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
             }
-        })
+        });
+        MonitorGuard {
+            stop,
+            handle: Some(handle),
+        }
     });
     run_workers(&workers, options);
-    stop.store(true, Ordering::Relaxed);
-    if let Some(m) = monitor {
-        let _ = m.join();
-    }
+    drop(monitor);
     let mut recs = Vec::new();
     for w in &workers {
         recs.append(&mut w.recs.lock().expect("recs lock"));

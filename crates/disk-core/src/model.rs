@@ -392,6 +392,18 @@ impl ReclaimAction {
         }
     }
 
+    /// Zero-allocation check for whether this action directly removes `target`.
+    pub fn contains_path(&self, target: &str) -> bool {
+        match self {
+            ReclaimAction::Delete { path } | ReclaimAction::Trash { path } => path == target,
+            ReclaimAction::DeleteAll { paths } => paths.iter().any(|p| p == target),
+            ReclaimAction::Compound { actions } => actions.iter().any(|a| a.contains_path(target)),
+            ReclaimAction::Command { .. } | ReclaimAction::Erase { .. } | ReclaimAction::None => {
+                false
+            }
+        }
+    }
+
     /// Databases it erases records from.
     pub fn databases(&self) -> Vec<&str> {
         match self {
@@ -534,6 +546,14 @@ impl Thing {
 
     /// Best case for this thing: items another item already includes are not added twice.
     pub fn reclaimable(&self) -> u64 {
+        if !self.items.iter().any(|i| !i.covers.is_empty()) {
+            return self
+                .items
+                .iter()
+                .filter(|i| i.tier < Tier::Guide)
+                .map(|i| i.estimate)
+                .sum();
+        }
         let covered: HashSet<&str> = self
             .items
             .iter()
@@ -601,7 +621,7 @@ impl Report {
                     .iter()
                     .filter(|i| {
                         i.tier < Tier::Guide
-                            && (i.path.as_deref() == Some(path) || i.action.paths().contains(&path))
+                            && (i.path.as_deref() == Some(path) || i.action.contains_path(path))
                     })
                     .map(move |i| (t.clone(), i.clone()))
             })

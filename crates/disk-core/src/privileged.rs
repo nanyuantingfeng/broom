@@ -610,7 +610,10 @@ static WORK: LazyLock<mpsc::Sender<Box<dyn FnOnce() + Send>>> = LazyLock::new(||
     let (tx, rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
     std::thread::Builder::new()
         .name("helper".into())
-        .spawn(move || rx.iter().for_each(|job| job()))
+        .spawn(move || {
+            rx.iter()
+                .for_each(|job| objc2::rc::autoreleasepool(|_| job()))
+        })
         .expect("helper queue");
     tx
 });
@@ -760,21 +763,24 @@ impl HelperProtocol {
     /// The protocol is registered, and its encodings outlive it.
     unsafe fn shown_to_runtime(&self, messages: &[(Sel, &CStr)]) -> bool {
         let object = self.protocol as *const AnyProtocol as *mut u8;
-        // SAFETY: the field is inside the object, whose size was read; the list is never touched again.
-        unsafe {
-            object
-                .add(PROTOCOL_EXTENDED_TYPES)
-                .cast::<*mut *const c_char>()
-                .write(self.encodings.0.as_ptr() as *mut _)
-        };
-        messages.iter().all(|(selector, encoding)| {
+        // SAFETY: the field is inside the object, whose size was read; the list is restored on failure.
+        let slot = unsafe { object.add(PROTOCOL_EXTENDED_TYPES).cast::<*mut *const c_char>() };
+        let prev = unsafe { slot.read() };
+        unsafe { slot.write(self.encodings.0.as_ptr() as *mut _) };
+        let ok = messages.iter().all(|(selector, encoding)| {
             // SAFETY: the same runtime call `NSXPCInterface` makes.
             let found = unsafe {
                 method_type_encoding(self.protocol, *selector, Bool::new(true), Bool::new(true))
             };
             // SAFETY: a string the runtime hands out, or NULL.
             !found.is_null() && unsafe { CStr::from_ptr(found) } == *encoding
-        })
+        });
+        if !ok {
+            // SAFETY: restore previous pointer before `self.encodings` is dropped so the runtime
+            // never holds a dangling pointer into freed memory.
+            unsafe { slot.write(prev) };
+        }
+        ok
     }
 }
 

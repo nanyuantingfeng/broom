@@ -222,10 +222,14 @@ fn bundle_persistent_domain() -> Option<Domain> {
 type Domain = objc2::rc::Retained<NSDictionary<NSString>>;
 
 fn first_language(domain: Option<Domain>) -> Option<String> {
-    let arr: Option<objc2::rc::Retained<NSArray<NSString>>> = domain?
+    let arr = domain?
         .objectForKey(&NSString::from_str(LANGUAGES_KEY))
-        .map(|o| unsafe { objc2::rc::Retained::cast_unchecked(o) });
-    arr.and_then(|a| a.firstObject()).map(|s| s.to_string())
+        .and_then(|o| o.downcast::<NSArray>().ok())?;
+    let first = arr.firstObject()?;
+    first
+        .downcast::<NSString>()
+        .ok()
+        .map(|s| s.to_string())
 }
 
 pub fn bundle_id() -> Option<String> {

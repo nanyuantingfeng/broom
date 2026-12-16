@@ -209,11 +209,17 @@ impl BrowserRecognizer {
         caches: &str,
         safari: &str,
     ) -> Vec<Thing> {
-        let own = AppRecognizer::installed(&[
-            "/Applications".to_string(),
-            format!("{}/Applications", ctx.home),
-        ]);
-        let installed: &[App] = apps.unwrap_or(&own);
+        let own;
+        let installed: &[App] = match apps {
+            Some(a) => a,
+            None => {
+                own = AppRecognizer::installed(&[
+                    "/Applications".to_string(),
+                    format!("{}/Applications", ctx.home),
+                ]);
+                &own
+            }
+        };
         let app = |ids: &[&str]| {
             installed
                 .iter()
@@ -389,8 +395,9 @@ fn chromium_thing(
         "only on this Mac; with sync on, delete your account's copy online too",
     );
     let history = format!("{p}/History");
-    if let Some(tables) = foreign_db::tables(&history) {
-        let urls = foreign_db::count(&history, "urls", None).unwrap_or(0);
+    if let Some(snap) = foreign_db::SnapshotDb::open(&history) {
+        let tables = snap.tables();
+        let urls = snap.count("urls", None).unwrap_or(0);
         if urls > 0 {
             let mut wipe: Vec<String> = tables
                 .iter()
@@ -460,7 +467,7 @@ fn chromium_thing(
             it.records = Some(urls);
             items.push(it);
         }
-        let downloads = foreign_db::count(&history, "downloads", None).unwrap_or(0);
+        let downloads = snap.count("downloads", None).unwrap_or(0);
         if downloads > 0 {
             let mut it = ReclaimItem::new(
                 format!("browser:downloads:{p}"),
@@ -535,7 +542,8 @@ fn chromium_thing(
         break;
     }
     let web_data = format!("{p}/Web Data");
-    if let Some(tables) = foreign_db::tables(&web_data) {
+    if let Some(snap) = foreign_db::SnapshotDb::open(&web_data) {
+        let tables = snap.tables();
         // Newer versions call the form entries table "autocomplete".
         let forms: Vec<&str> = ["autocomplete", "autofill"]
             .into_iter()
@@ -543,7 +551,7 @@ fn chromium_thing(
             .collect();
         let n: usize = forms
             .iter()
-            .map(|t| foreign_db::count(&web_data, t, None).unwrap_or(0))
+            .map(|t| snap.count(t, None).unwrap_or(0))
             .sum();
         if n > 0 {
             let mut it = ReclaimItem::new(

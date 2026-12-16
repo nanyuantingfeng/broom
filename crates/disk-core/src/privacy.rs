@@ -47,7 +47,9 @@ pub fn roots_to_skip() -> Vec<String> {
 }
 
 pub fn is_inside(raw_path: &str, roots: &[String]) -> bool {
-    roots
-        .iter()
-        .any(|r| raw_path == r || raw_path.starts_with(&format!("{r}/")))
+    roots.iter().any(|r| {
+        raw_path == r
+            || (raw_path.starts_with(r.as_str())
+                && raw_path.as_bytes().get(r.len()) == Some(&b'/'))
+    })
 }

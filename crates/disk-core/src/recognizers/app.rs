@@ -122,18 +122,31 @@ impl AppRecognizer {
             format!("{}/Applications", ctx.home),
         ];
         let apps = Self::installed(app_folders.unwrap_or(&default_folders));
+        Self::recognize_with_installed(ctx, &apps, library, system_folders, caskrooms)
+    }
+
+    pub fn recognize_with_installed(
+        ctx: &RecognizeContext,
+        apps: &[App],
+        library: Option<&str>,
+        system_folders: &[&str],
+        caskrooms: &[&str],
+    ) -> Vec<Thing> {
         if apps.is_empty() {
             return Vec::new();
         }
         let home_library = format!("{}/Library", ctx.home);
-        let places = Self::data(&apps, ctx, library.unwrap_or(&home_library));
-        let mut system: Vec<String> = Vec::new();
+        let places = Self::data(apps, ctx, library.unwrap_or(&home_library));
+        let mut system: Vec<(String, String)> = Vec::new();
         for folder in or_default(system_folders, &SYSTEM_FOLDERS) {
-            system.extend(list_dir(folder).unwrap_or_default());
+            for name in list_dir(folder).unwrap_or_default() {
+                let low = name.to_lowercase();
+                system.push((name, low));
+            }
         }
         let casks = Self::cask_apps(or_default(caskrooms, &CASKROOMS));
         let mut vendors: HashMap<String, usize> = HashMap::new();
-        for a in &apps {
+        for a in apps {
             if let Some(v) = Self::vendor(&a.id) {
                 *vendors.entry(v).or_default() += 1;
             }
@@ -157,13 +170,18 @@ impl AppRecognizer {
                 // Components for every user (daemons, privileged helpers): named after the app, or
                 // after its developer when no other installed app comes from them.
                 let low = app.id.to_lowercase();
+                let unique_vendor_prefix = Self::vendor(&app.id)
+                    .filter(|v| vendors.get(v) == Some(&1))
+                    .map(|v| format!("{v}."));
                 let parts: Vec<&str> = system
                     .iter()
-                    .map(String::as_str)
-                    .filter(|n| {
-                        let k = n.to_lowercase();
-                        k.starts_with(&low) || Self::vendor(&app.id).is_some_and(|v| vendors.get(&v) == Some(&1) && k.starts_with(&format!("{v}.")))
+                    .filter(|(_, k)| {
+                        k.starts_with(&low)
+                            || unique_vendor_prefix
+                                .as_ref()
+                                .is_some_and(|vp| k.starts_with(vp))
                     })
+                    .map(|(n, _)| n.as_str())
                     .collect();
                 if !parts.is_empty() {
                     let names = parts.iter().take(2).cloned().collect::<Vec<_>>().join(&l("、", ", ")) + if parts.len() > 2 { "…" } else { "" };

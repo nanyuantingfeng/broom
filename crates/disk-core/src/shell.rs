@@ -3,10 +3,13 @@
 use std::collections::HashSet;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+const MAX_CAPTURE_BYTES: u64 = 16 * 1024 * 1024;
 
 use crate::paths;
 
@@ -109,6 +112,14 @@ pub fn run_full(
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
+    // Put each child in its own process group so timeout/cancellation terminates grandchildren too.
+    // SAFETY: `setpgid(0, 0)` is async-signal-safe and affects only the freshly forked child.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setpgid(0, 0);
+            Ok(())
+        });
+    }
     let Ok(mut child) = cmd.spawn() else {
         return ShellResult {
             status: 126,
@@ -119,11 +130,11 @@ pub fn run_full(
     // Both pipes are drained on their own threads, so a tool that talks a lot never blocks.
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();
-        if let Some(mut p) = pipe {
+        if let Some(p) = pipe {
             std::thread::spawn(move || {
-                let mut s = String::new();
-                let _ = p.read_to_string(&mut s);
-                let _ = tx.send(s);
+                let mut buf = Vec::new();
+                let _ = p.take(MAX_CAPTURE_BYTES).read_to_end(&mut buf);
+                let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
             });
         }
         rx
@@ -142,14 +153,15 @@ pub fn run_full(
     );
 
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+    let mut poll_ms = 1u64;
     loop {
         if let Some(status) = child.try_wait().expect("wait") {
             return ShellResult {
                 status: status
                     .code()
                     .unwrap_or(if status.success() { 0 } else { 1 }),
-                stdout: out.recv().unwrap_or_default(),
-                stderr: err.recv().unwrap_or_default(),
+                stdout: out.recv_timeout(Duration::from_secs(2)).unwrap_or_default(),
+                stderr: err.recv_timeout(Duration::from_secs(2)).unwrap_or_default(),
             };
         }
         if Instant::now() > deadline || is_cancelled() {
@@ -157,30 +169,39 @@ pub fn run_full(
             let status = child.wait().expect("wait");
             return ShellResult {
                 status: status.code().unwrap_or(1),
-                stdout: out.recv().unwrap_or_default(),
-                stderr: err.recv().unwrap_or_default(),
+                stdout: out
+                    .recv_timeout(Duration::from_millis(500))
+                    .unwrap_or_default(),
+                stderr: err
+                    .recv_timeout(Duration::from_millis(500))
+                    .unwrap_or_default(),
             };
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(poll_ms));
+        poll_ms = (poll_ms * 2).min(20);
     }
 }
 
-/// Asks the command to quit, and kills it if it hasn't two seconds later: a stopped run must
-/// not keep waiting for a tool that ignores the request.
+/// Asks the command (and its process group) to quit, and kills it if it hasn't two seconds later:
+/// a stopped run must not keep waiting for a tool that ignores the request.
 fn stop(child: &mut std::process::Child) {
     let pid = child.id() as i32;
-    // SAFETY: signalling our own child.
+    // SAFETY: signalling our own child's process group (and the child itself as fallback).
     unsafe {
-        libc::kill(pid, libc::SIGTERM);
+        if libc::kill(-pid, libc::SIGTERM) != 0 {
+            libc::kill(pid, libc::SIGTERM);
+        }
     }
     let patience = Instant::now() + Duration::from_secs(2);
     while child.try_wait().expect("wait").is_none() && Instant::now() < patience {
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(10));
     }
     if child.try_wait().expect("wait").is_none() {
-        // SAFETY: signalling our own child.
+        // SAFETY: signalling our own child's process group (and the child itself as fallback).
         unsafe {
-            libc::kill(pid, libc::SIGKILL);
+            if libc::kill(-pid, libc::SIGKILL) != 0 {
+                libc::kill(pid, libc::SIGKILL);
+            }
         }
     }
 }

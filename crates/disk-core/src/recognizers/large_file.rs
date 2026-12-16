@@ -7,19 +7,18 @@
 //! Files git tracks are left out, since the executor would refuse them anyway.
 
 use std::collections::{HashMap, HashSet};
-
-use objc2_core_foundation::{CFArray, CFRetained, CFString, CFURL};
-use objc2_core_services::{MDItem, kMDItemWhereFroms};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::fastscan::{
     F_COLLAPSED, F_DATALESS, F_DENIED, F_DETACHED, F_FILE, F_MOUNTPOINT, F_PACKAGE, M_GIT,
 };
 use crate::fmt::{self, l};
 use crate::guards::{is_denied, recent_change, recent_note};
-use crate::insights::spotlight_last_used;
+use crate::insights::spotlight_last_used_and_where_froms;
 use crate::model::{ReclaimAction, ReclaimItem, RecognizeContext, Thing, ThingKind, Tier};
 
 use crate::shell;
+use crate::sys;
 use crate::tree::{NodeID, ScanTree};
 
 use super::app::{App, AppRecognizer};
@@ -237,11 +236,17 @@ impl LargeFileRecognizer {
         let tracked = tracked_by_git(tree, hits.iter().map(|h| h.0).collect());
         hits.retain(|h| !tracked.contains(&h.0));
 
-        let own = AppRecognizer::installed(&[
-            "/Applications".to_string(),
-            format!("{}/Applications", ctx.home),
-        ]);
-        let installed = installed_names(apps.unwrap_or(&own));
+        let own;
+        let installed = match apps {
+            Some(a) => installed_names(a),
+            None => {
+                own = AppRecognizer::installed(&[
+                    "/Applications".to_string(),
+                    format!("{}/Applications", ctx.home),
+                ]);
+                installed_names(&own)
+            }
+        };
         let mut things: Vec<Thing> = Vec::new();
         for g in Group::ALL {
             let mut all: Vec<NodeID> = hits.iter().filter(|h| h.1 == g).map(|h| h.0).collect();
@@ -327,17 +332,14 @@ impl LargeFileRecognizer {
                 "not in the Applications folder",
             ));
         }
-        if let Some(used) = spotlight_last_used(&path) {
+        let (used, where_froms) = spotlight_last_used_and_where_froms(&path);
+        if let Some(used) = used {
             parts.push(l(
                 &format!("上次打开 {}", fmt::ago(Some(used), ctx.now)),
                 &format!("last opened {}", fmt::ago(Some(used), ctx.now)),
             ));
         }
-        if let Some(from) = spotlight_where_froms(&path)
-            .iter()
-            .filter_map(|u| host(u))
-            .next()
-        {
+        if let Some(from) = where_froms.iter().filter_map(|u| host(u)).next() {
             parts.push(l(
                 &format!("下载自 {from}"),
                 &format!("downloaded from {from}"),
@@ -406,28 +408,6 @@ fn host(url: &str) -> Option<String> {
     Some(h.strip_prefix("www.").unwrap_or(h).to_string())
 }
 
-/// Where the file was downloaded from, as Spotlight recorded it.
-fn spotlight_where_froms(path: &str) -> Vec<String> {
-    objc2::rc::autoreleasepool(|_| {
-        let name = CFString::from_str(path);
-        // SAFETY: plain CoreServices calls with owned objects; kMDItemWhereFroms is an array of URLs.
-        // Spotlight throws an Objective-C exception for some paths: one is "not recorded", not a crash.
-        let found = || -> Option<Vec<String>> {
-            // SAFETY: plain CoreServices calls with owned objects; kMDItemWhereFroms is an array of URLs.
-            unsafe {
-                let item = MDItem::new(None, Some(&name))?;
-                let value = item.attribute(kMDItemWhereFroms)?;
-                let arr: CFRetained<CFArray<CFURL>> = CFRetained::cast_unchecked(value);
-                Some(arr.iter().map(|u| u.string().to_string()).collect())
-            }
-        };
-        objc2::exception::catch(std::panic::AssertUnwindSafe(found))
-            .ok()
-            .flatten()
-            .unwrap_or_default()
-    })
-}
-
 /// Whether the file lives in iCloud Drive (an `com.apple.ubd` user on it, or the ubiquity xattr).
 fn is_ubiquitous(path: &str) -> bool {
     let key = c"com.apple.ubiquity";
@@ -470,13 +450,25 @@ fn model_folder(
         cur = tree.parent(c);
     }
     let f = found?;
-    let prefix = format!("{}/", tree.path(f));
     let weights: u64 = hits
         .iter()
-        .filter(|h| h.1 == Group::Model && tree.path(h.0).starts_with(&prefix))
+        .filter(|h| h.1 == Group::Model && is_descendant(tree, h.0, f))
         .map(|h| tree.size(h.0))
         .sum();
     (weights * 2 >= tree.size(f)).then_some(f)
+}
+
+fn is_descendant(tree: &ScanTree, mut node: NodeID, ancestor: NodeID) -> bool {
+    while let Some(p) = tree.parent(node) {
+        if p == ancestor {
+            return true;
+        }
+        if p == ScanTree::ROOT {
+            return false;
+        }
+        node = p;
+    }
+    false
 }
 
 /// "googlechrome" → "Google Chrome": installed apps by their names with only letters and digits.
@@ -560,37 +552,47 @@ fn tracked_by_git(tree: &ScanTree, nodes: Vec<NodeID>) -> HashSet<NodeID> {
         .iter()
         .map(|_| std::sync::Mutex::new(HashSet::new()))
         .collect();
-    std::thread::scope(|scope| {
-        for ((r, files), slot) in by_repo.iter().zip(&slots) {
-            scope.spawn(move || {
-                let mut argv: Vec<String> = vec![
-                    "git".into(),
-                    "-C".into(),
-                    tree.path(*r),
-                    "ls-files".into(),
-                    "-z".into(),
-                    "--".into(),
-                ];
-                argv.extend(files.iter().map(|(_, rel)| format!(":(literal){rel}")));
-                let res = shell::run_full(&argv, None, 30.0, &[], &|| false);
-                let mut out = slot.lock().expect("slot lock");
-                // Fails closed: if git can't answer, treat them all as tracked.
-                if !res.ok() {
-                    out.extend(files.iter().map(|(n, _)| *n));
-                    return;
-                }
-                let listed: Vec<&str> = res.stdout.split('\0').collect();
-                for (node, rel) in files {
-                    if listed
-                        .iter()
-                        .any(|l| *l == rel || l.starts_with(&format!("{rel}/")))
-                    {
-                        out.insert(*node);
+    let next = AtomicUsize::new(0);
+    let n_workers = by_repo.len().min(sys::default_threads().min(8));
+    if n_workers > 0 {
+        std::thread::scope(|scope| {
+            for _ in 0..n_workers {
+                scope.spawn(|| loop {
+                    let idx = next.fetch_add(1, Ordering::Relaxed);
+                    if idx >= by_repo.len() {
+                        break;
                     }
-                }
-            });
-        }
-    });
+                    let (r, files) = &by_repo[idx];
+                    let mut argv: Vec<String> = vec![
+                        "git".into(),
+                        "-C".into(),
+                        tree.path(*r),
+                        "ls-files".into(),
+                        "-z".into(),
+                        "--".into(),
+                    ];
+                    argv.extend(files.iter().map(|(_, rel)| format!(":(literal){rel}")));
+                    let res = shell::run_full(&argv, None, 30.0, &[], &|| false);
+                    let mut out = slots[idx].lock().expect("slot lock");
+                    // Fails closed: if git can't answer, treat them all as tracked.
+                    if !res.ok() {
+                        out.extend(files.iter().map(|(n, _)| *n));
+                        continue;
+                    }
+                    let listed: Vec<&str> = res.stdout.split('\0').filter(|s| !s.is_empty()).collect();
+                    for (node, rel) in files {
+                        if listed.iter().any(|l| {
+                            *l == rel
+                                || (l.starts_with(rel.as_str())
+                                    && l.as_bytes().get(rel.len()) == Some(&b'/'))
+                        }) {
+                            out.insert(*node);
+                        }
+                    }
+                });
+            }
+        });
+    }
     let mut out = HashSet::new();
     for s in &slots {
         out.extend(s.lock().expect("slot lock").iter().copied());

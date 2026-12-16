@@ -489,6 +489,7 @@ pub struct AppModel {
     last_redraw: f64,
     /// Bounded single-owner background task slots (replaces unbounded Vec<Task> growth).
     scan_task: Option<Task<()>>,
+    scan_cancel: Option<Cancellation>,
     clean_task: Option<Task<()>>,
     external_watch_task: Option<Task<()>>,
     external_scan_tasks: HashMap<String, Task<()>>,
@@ -594,14 +595,35 @@ impl AppModel {
             }
         }
         // Per-kind selected bytes using Planner to respect covered-item deduplication.
-        for k in ThingKind::ALL {
-            let subset: Vec<Thing> = things.iter().filter(|t| t.kind == k).cloned().collect();
-            summary.selected_bytes[kind_idx(k)] =
-                Planner::plan(&subset, Some(&self.selection)).freed;
+        // Fast-path when nothing is selected (0 clones); otherwise clone only things with selected items.
+        if self.selection.is_empty() {
+            summary.undecided = pending_reclaim;
+        } else {
+            for k in ThingKind::ALL {
+                let subset: Vec<Thing> = things
+                    .iter()
+                    .filter(|t| {
+                        t.kind == k && t.items.iter().any(|i| self.selection.contains(&i.id))
+                    })
+                    .cloned()
+                    .collect();
+                if !subset.is_empty() {
+                    summary.selected_bytes[kind_idx(k)] =
+                        Planner::plan(&subset, Some(&self.selection)).freed;
+                }
+            }
+            let pending_owned: Vec<Thing> = pending_things
+                .into_iter()
+                .filter(|t| t.items.iter().any(|i| self.selection.contains(&i.id)))
+                .cloned()
+                .collect();
+            let chosen = if pending_owned.is_empty() {
+                0
+            } else {
+                Planner::plan(&pending_owned, Some(&self.selection)).freed
+            };
+            summary.undecided = pending_reclaim.saturating_sub(chosen);
         }
-        let pending_owned: Vec<Thing> = pending_things.into_iter().cloned().collect();
-        let chosen = Planner::plan(&pending_owned, Some(&self.selection)).freed;
-        summary.undecided = pending_reclaim.saturating_sub(chosen);
         self.summary = summary;
         self.report_revision = self.report_revision.wrapping_add(1);
     }
@@ -709,6 +731,7 @@ impl AppModel {
 
     pub fn close_confirm(&mut self, cx: &mut Context<Self>) {
         self.confirming = false;
+        self.clean_disk = None;
         self.clean_focus = None;
         self.clean_custom_items = None;
         cx.notify();
@@ -744,7 +767,7 @@ impl AppModel {
             }
         }
         for d in &self.externals {
-            for t in &d.read(cx).things() {
+            for t in d.read(cx).things_slice() {
                 take(&t.items);
             }
         }
@@ -1192,6 +1215,9 @@ impl AppModel {
             Some(d) => rs::detail_from_rows(&day, d.thing_history.clone()),
             None => rs::detail(&day),
         };
+        if self.day_details.len() >= 64 {
+            self.day_details.clear();
+        }
         self.day_details.insert(day, detail.clone());
         self.day_detail = Some(detail);
     }
@@ -1298,6 +1324,7 @@ impl AppModel {
             unshown_delta: 0,
             last_redraw: now(),
             scan_task: None,
+            scan_cancel: None,
             clean_task: None,
             external_watch_task: None,
             external_scan_tasks: HashMap::new(),
@@ -1395,9 +1422,15 @@ impl AppModel {
         if self.demo.is_some() {
             return;
         }
+        // Cancel any in-flight full-disk scan so Cmd-R never runs two scans concurrently.
+        if let Some(prev) = self.scan_cancel.take() {
+            prev.cancel();
+        }
         self.stop_live(cx);
         self.scan_started = Some(now());
         self.phase = Phase::Scanning { files: 0, bytes: 0 };
+        let cancel = Cancellation::new();
+        self.scan_cancel = Some(cancel.clone());
         let progress: Relay<disk_core::fastscan::ScanProgress> = relay();
         let poll = {
             let progress = Arc::clone(&progress);
@@ -1435,7 +1468,7 @@ impl AppModel {
                 &[firmlinks::DATA_ROOT.to_string()],
                 None,
                 &options,
-                None,
+                Some(&cancel),
                 Some(Box::new(move |prog| {
                     *progress.lock().expect("relay") = Some(prog)
                 })),
@@ -1445,7 +1478,12 @@ impl AppModel {
             let tree = scan.await;
             drop(poll);
             let Some(tree) = tree else {
-                this.update(cx, |m, _cx| m.phase = Phase::Idle).ok();
+                this.update(cx, |m, cx| {
+                    m.scan_cancel = None;
+                    m.phase = Phase::Idle;
+                    cx.notify();
+                })
+                .ok();
                 return;
             };
             LiveIndex::stamp(&tree, start_id);
@@ -1456,6 +1494,7 @@ impl AppModel {
                 })
                 .await;
             this.update(cx, |m, cx| {
+                m.scan_cancel = None;
                 m.last_save = now();
                 m.tree = Some(Arc::new(tree));
                 m.tree_revision += 1;
@@ -1662,7 +1701,7 @@ impl AppModel {
         for d in &self.externals {
             ids.extend(
                 d.read(cx)
-                    .things()
+                    .things_slice()
                     .iter()
                     .flat_map(|t| t.items.iter().map(|i| i.id.clone())),
             );
@@ -1747,25 +1786,30 @@ impl AppModel {
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            // Let a burst of changes settle into one batch.
+            // Let a burst of changes settle into one batch, then coalesce all queued wakeups.
             if !first {
                 cx.background_executor()
                     .timer(Duration::from_millis(1200))
                     .await;
             }
+            while rx.try_recv().is_ok() {}
             first = false;
             if stop.load(Ordering::Relaxed) {
                 return;
             }
             Self::step(this.clone(), cx).await;
+            // Drain any additional wakeups emitted while `step` was running.
+            while rx.try_recv().is_ok() {}
         }
     }
 
     async fn step(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         let held = this
-            .read_with(cx, |m, _| (m.live.clone(), m.tree.clone()))
+            .read_with(cx, |m, _| {
+                (m.live.clone(), m.tree.clone(), m.has_full_disk_access)
+            })
             .ok();
-        let Some((Some(live), Some(tree))) = held else {
+        let Some((Some(live), Some(tree), had_fda)) = held else {
             return;
         };
         // Each step reads, then changes, the tree on a background thread; the loop runs one at a time.
@@ -1794,14 +1838,23 @@ impl AppModel {
             let stale = live.stale_count();
             let caught_up = live.watcher.caught_up();
             let pending = live.watcher.pending_count();
-            Some((summary, deferred, stale, caught_up, pending, slow))
+            drop(live);
+            // Run FDA check & VolumeInfo statfs off the UI main thread.
+            let gained_fda = !had_fda && privacy::has_full_disk_access();
+            let volume = VolumeInfo::of(firmlinks::DATA_ROOT);
+            Some((
+                summary, deferred, stale, caught_up, pending, slow, gained_fda, volume,
+            ))
         });
-        let Some((summary, _deferred, _stale, caught_up, pending, _slow)) = applied.await else {
+        let Some((summary, _deferred, _stale, caught_up, pending, _slow, gained_fda, v)) =
+            applied.await
+        else {
             this.update(cx, |m, cx| m.rescan(cx)).ok();
             return;
         };
 
         this.update(cx, |m, cx| {
+            let mut ui_changed = false;
             if summary.changed > 0 {
                 m.dirty = true;
             }
@@ -1820,9 +1873,10 @@ impl AppModel {
                 m.last_redraw = now();
                 m.tree_revision += 1;
                 m.refresh_derived(cx);
+                ui_changed = true;
             }
             // Access granted in System Settings: scan again to count what was left out.
-            if !m.has_full_disk_access && privacy::has_full_disk_access() {
+            if !m.has_full_disk_access && gained_fda {
                 m.has_full_disk_access = true;
                 let externals = m.externals.clone();
                 m.rescan(cx);
@@ -1831,12 +1885,13 @@ impl AppModel {
                 }
                 return;
             }
-            let v = VolumeInfo::of(firmlinks::DATA_ROOT);
             if v.free.abs_diff(m.volume.free) >= 10_000_000 || v.total != m.volume.total {
                 m.volume = v;
+                ui_changed = true;
             }
             if m.live_state == LiveState::CatchingUp && caught_up && pending == 0 {
                 m.live_state = LiveState::Live;
+                ui_changed = true;
                 // Back after a while, or in another language: recognize again with what changed meanwhile.
                 let again = match &m.base_report {
                     Some(r) => {
@@ -1851,7 +1906,9 @@ impl AppModel {
                     m.recognize_again = Some(if m.base_report.is_some() { 1 } else { 0 });
                 }
             }
-            cx.notify();
+            if ui_changed {
+                cx.notify();
+            }
         })
         .ok();
         // Recognition and saving take seconds: they follow the step, not inside it.
@@ -1921,6 +1978,12 @@ impl AppModel {
                 .await;
             if let Some(c) = compacted {
                 this.update(cx, |m, cx| {
+                    // Reset LiveIndex per-node maps because `compact()` renumbers every NodeID.
+                    if let Some(live) = &m.live
+                        && let Ok(mut guard) = live.lock()
+                    {
+                        guard.reset_after_compact();
+                    }
                     m.tree = Some(c);
                     m.tree_revision += 1;
                     cx.notify();
@@ -1948,14 +2011,49 @@ impl AppModel {
     /// Follows disks being plugged in and out. Listing volumes reads no folder contents.
     pub fn refresh_externals(&mut self, cx: &mut Context<Self>) {
         let mounted = disk_core::volume::external_volumes();
+        self.apply_external_volumes(mounted, cx);
+    }
+
+    /// Reconciles mounted external volumes fetched on a background thread.
+    /// Diffs against existing volumes so idle polling triggers zero redraws or summary rebuilds.
+    pub fn apply_external_volumes(
+        &mut self,
+        mounted: Vec<disk_core::volume::ExternalVolume>,
+        cx: &mut Context<Self>,
+    ) {
         let ids: HashSet<String> = mounted.iter().map(|v| v.uuid.clone()).collect();
+        let mut topology_changed = false;
+        let mut any_changed = false;
+
         if let Page::Disk(id) = &self.page
             && !ids.contains(id)
         {
             self.page = Page::Section(Section::Overview);
+            any_changed = true;
+        }
+        // Release `clean_disk` if its volume was ejected so its ScanTree is not pinned in RAM.
+        if let Some(cd) = &self.clean_disk
+            && !ids.contains(&cd.read(cx).id)
+        {
+            self.clean_disk = None;
+        }
+        // Cancel background scans for ejected disks before dropping their handles.
+        let prev_len = self.externals.len();
+        for d in &self.externals {
+            let disk = d.read(cx);
+            if !ids.contains(&disk.id)
+                && let Some(cancel) = &disk.cancel_scan
+            {
+                cancel.cancel();
+            }
         }
         self.externals.retain(|d| ids.contains(&d.read(cx).id));
         self.external_scan_tasks.retain(|id, _| ids.contains(id));
+        if self.externals.len() != prev_len {
+            topology_changed = true;
+            any_changed = true;
+        }
+
         let mut added = Vec::new();
         for v in mounted {
             let known = self
@@ -1964,11 +2062,22 @@ impl AppModel {
                 .find(|d| d.read(cx).id == v.uuid)
                 .cloned();
             if let Some(d) = known {
-                let renamed = d.read(cx).volume.path != v.path;
-                d.update(cx, |disk, cx| {
-                    disk.volume = v.clone();
-                    cx.notify();
-                });
+                let (renamed, vol_changed) = {
+                    let cur = &d.read(cx).volume;
+                    let renamed = cur.path != v.path;
+                    let vol_changed = renamed
+                        || cur.name != v.name
+                        || cur.total != v.total
+                        || cur.free.abs_diff(v.free) >= 1_000_000;
+                    (renamed, vol_changed)
+                };
+                if vol_changed {
+                    d.update(cx, |disk, cx| {
+                        disk.volume = v.clone();
+                        cx.notify();
+                    });
+                    any_changed = true;
+                }
                 // Renamed: every saved path points at the old mount point.
                 if renamed && privacy::has_full_disk_access() {
                     self.scan_external(&d, false, cx);
@@ -1978,18 +2087,25 @@ impl AppModel {
             let d = cx.new(|_| ExternalDisk::new(v));
             self.externals.push(d.clone());
             added.push(d);
+            topology_changed = true;
+            any_changed = true;
         }
-        self.externals.sort_by(|a, b| {
-            a.read(cx)
-                .volume
-                .name
-                .to_lowercase()
-                .cmp(&b.read(cx).volume.name.to_lowercase())
-        });
-        for d in added {
-            self.load_external(&d, cx);
+        if !any_changed {
+            return;
         }
-        self.reset_selection(cx);
+        if topology_changed {
+            self.externals.sort_by(|a, b| {
+                a.read(cx)
+                    .volume
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.read(cx).volume.name.to_lowercase())
+            });
+            for d in added {
+                self.load_external(&d, cx);
+            }
+            self.reset_selection(cx);
+        }
         cx.notify();
     }
 
@@ -2155,6 +2271,11 @@ impl AppModel {
         if let Some(run) = &mut self.clean_run {
             run.stopping = true;
         }
+        // Unblock any background cleanup worker waiting on a force-quit confirmation prompt.
+        self.force_quit = None;
+        if let Some(tx) = self.force_quit_answer.take() {
+            let _ = tx.send(false);
+        }
         cx.notify();
     }
 
@@ -2220,11 +2341,19 @@ impl AppModel {
                 let this = this.clone();
                 let mount = mount.clone();
                 async move |cx: &mut AsyncApp| {
+                    let mut last_free = before;
                     loop {
                         cx.background_executor()
                             .timer(Duration::from_millis(500))
                             .await;
-                        let free = VolumeInfo::free_bytes(&mount);
+                        let m_bg = mount.clone();
+                        let free = cx
+                            .background_spawn(async move { VolumeInfo::free_bytes(&m_bg) })
+                            .await;
+                        if free == last_free {
+                            continue;
+                        }
+                        last_free = free;
                         if this
                             .update(cx, |m, cx| {
                                 if let Some(run) = &mut m.clean_run {
@@ -2392,6 +2521,8 @@ impl AppModel {
             this.update(cx, |m, cx| {
                 m.selection.retain(|id| !done_ids.contains(id));
                 m.user_on.retain(|id| !done_ids.contains(id));
+                m.user_off.retain(|id| !done_ids.contains(id));
+                m.clean_disk = None;
                 m.rebuild_summary();
                 if let Some(run) = &mut m.clean_run {
                     run.finish();

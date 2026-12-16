@@ -63,11 +63,11 @@ impl ExternalDisk {
     }
 
     pub fn reclaimable(&self) -> u64 {
-        self.things().iter().map(Thing::reclaimable).sum()
+        self.things_slice().iter().map(Thing::reclaimable).sum()
     }
 
     pub fn occupied(&self, kind: ThingKind) -> u64 {
-        self.things()
+        self.things_slice()
             .iter()
             .filter(|t| t.kind == kind)
             .map(|t| t.bytes)
@@ -91,10 +91,13 @@ impl ExternalDisk {
             t.items.retain(|i| !ids.contains(&i.id));
         }
         r.things.retain(|t| !t.items.is_empty());
-        self.report = Some(r.clone());
         if save {
+            let to_save = r.clone();
             let url = self.report_path();
-            std::thread::spawn(move || rs::save(&r, &url));
+            self.report = Some(r);
+            std::thread::spawn(move || rs::save(&to_save, &url));
+        } else {
+            self.report = Some(r);
         }
     }
 }

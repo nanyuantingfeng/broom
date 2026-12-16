@@ -44,23 +44,59 @@ impl std::fmt::Display for Failure {
 /// Opens read-only without taking any lock: Chrome holds its databases locked while it runs, and
 /// a count may be slightly stale then, which is fine for showing a number.
 fn open_snapshot(path: &str) -> Option<rusqlite::Connection> {
-    let enc: String = path
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "/-._~".contains(c) {
-                c.to_string()
-            } else {
-                format!("%{:02X}", c as u32)
-            }
-        })
-        .collect();
+    let mut uri = String::with_capacity(path.len() + 24);
+    uri.push_str("file:");
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.' | b'_' | b'~') {
+            uri.push(b as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(uri, "%{b:02X}");
+        }
+    }
+    uri.push_str("?immutable=1");
     rusqlite::Connection::open_with_flags(
-        format!("file:{enc}?immutable=1"),
+        uri,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
             | rusqlite::OpenFlags::SQLITE_OPEN_URI
             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .ok()
+}
+
+/// A read-only immutable SQLite snapshot opened once for schema inspection and multiple row counts.
+pub struct SnapshotDb {
+    db: rusqlite::Connection,
+    tables: HashSet<String>,
+}
+
+impl SnapshotDb {
+    pub fn open(path: &str) -> Option<Self> {
+        if !Path::new(path).is_file() || !is_readable(path) {
+            return None;
+        }
+        let db = open_snapshot(path)?;
+        let tables = names(&db)?;
+        Some(Self { db, tables })
+    }
+
+    pub fn tables(&self) -> &HashSet<String> {
+        &self.tables
+    }
+
+    pub fn count(&self, table: &str, condition: Option<&str>) -> Option<usize> {
+        if !self.tables.contains(table) {
+            return None;
+        }
+        let sql = match condition {
+            Some(c) => format!("SELECT count(*) FROM {} WHERE {c}", quote(table)),
+            None => format!("SELECT count(*) FROM {}", quote(table)),
+        };
+        self.db
+            .query_row(&sql, [], |r| r.get::<_, i64>(0))
+            .ok()
+            .map(|n| n.max(0) as usize)
+    }
 }
 
 fn names(db: &rusqlite::Connection) -> Option<HashSet<String>> {
@@ -77,10 +113,7 @@ fn names(db: &rusqlite::Connection) -> Option<HashSet<String>> {
 
 /// The database's tables, or None if it can't be read (missing, not SQLite, no access).
 pub fn tables(path: &str) -> Option<HashSet<String>> {
-    if !Path::new(path).is_file() || !is_readable(path) {
-        return None;
-    }
-    open_snapshot(path).and_then(|db| names(&db))
+    SnapshotDb::open(path).map(|s| s.tables)
 }
 
 fn is_readable(path: &str) -> bool {
@@ -89,21 +122,7 @@ fn is_readable(path: &str) -> bool {
 
 /// Rows in `table`, or None if it can't be read.
 pub fn count(path: &str, table: &str, condition: Option<&str>) -> Option<usize> {
-    if !Path::new(path).is_file() || !is_readable(path) {
-        return None;
-    }
-    let db = open_snapshot(path)?;
-    if !names(&db)?.contains(table) {
-        return None;
-    }
-    let sql = format!(
-        "SELECT count(*) FROM {}{}",
-        quote(table),
-        condition.map(|c| format!(" WHERE {c}")).unwrap_or_default()
-    );
-    db.query_row(&sql, [], |r| r.get::<_, i64>(0))
-        .ok()
-        .map(|n| n.max(0) as usize)
+    SnapshotDb::open(path)?.count(table, condition)
 }
 
 /// `"DELETE FROM \"table\""`.

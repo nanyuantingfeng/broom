@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 use objc2::MainThreadMarker;
@@ -18,8 +19,22 @@ fn mtm() -> MainThreadMarker {
 }
 
 /// Whether the user has turned on macOS System Settings -> Accessibility -> Reduce Transparency.
+/// Cached with a short TTL so views can query it dozens of times per render frame without
+/// repeating Objective-C FFI calls on every widget.
 pub fn reduce_transparency() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+    static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let now = Instant::now();
+    if let Ok(guard) = CACHE.lock()
+        && let Some((ts, val)) = *guard
+        && now.duration_since(ts) < Duration::from_millis(500)
+    {
+        return val;
+    }
+    let val = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((now, val));
+    }
+    val
 }
 
 pub fn is_active() -> bool {
@@ -78,12 +93,18 @@ pub fn reveal_in_finder(path: &str) {
 }
 
 /// Follows disks being plugged in and out: mounted volumes are listed every couple of seconds
-/// (volume attributes only, never folder contents). Ejections are caught just before they finish.
+/// on a background thread (volume attributes only, never folder contents). Ejections are caught
+/// just before they finish, and the UI is only notified when mounted volumes actually change.
 pub fn watch_external_disks(cx: &mut Context<AppModel>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let alive = this.update(cx, |m, cx| m.refresh_externals(cx)).is_ok();
+            let mounted = cx
+                .background_spawn(async move { disk_core::volume::external_volumes() })
+                .await;
+            let alive = this
+                .update(cx, |m, cx| m.apply_external_volumes(mounted, cx))
+                .is_ok();
             if !alive {
                 return;
             }

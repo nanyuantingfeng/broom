@@ -43,6 +43,8 @@ pub struct CommandLineTool {
     pub is_working: bool,
     /// Why installing or removing failed.
     pub problem: Option<String>,
+    app_in_place: bool,
+    task: Option<gpui_kit::Task<()>>,
 }
 
 /// Homebrew's bin on Apple silicon, the one in `/etc/paths` (and Homebrew's on Intel), and `~/.local/bin`.
@@ -59,7 +61,12 @@ fn places() -> Vec<String> {
 
 impl CommandLineTool {
     pub fn new() -> CommandLineTool {
-        let bundled = std::env::current_exe().ok().and_then(|exe| {
+        let exe = std::env::current_exe().ok();
+        let app_in_place = exe.as_ref().is_none_or(|p| {
+            let s = p.to_string_lossy();
+            !s.contains("/AppTranslocation/") && !s.starts_with("/Volumes/")
+        });
+        let bundled = exe.and_then(|exe| {
             // Inside Broom.app: Contents/MacOS/Broom -> Contents/Helpers/broom.
             // In cargo target/ builds: sibling `broom` binary next to `broom-app`.
             let candidates = [
@@ -78,6 +85,8 @@ impl CommandLineTool {
             copies: Vec::new(),
             is_working: false,
             problem: None,
+            app_in_place,
+            task: None,
         };
         t.refresh();
         t
@@ -91,11 +100,7 @@ impl CommandLineTool {
     /// Run from the disk image or from Downloads (App Translocation), the app sits at a path that
     /// goes away: a link to it would break.
     pub fn app_is_in_place(&self) -> bool {
-        let Some(exe) = std::env::current_exe().ok() else {
-            return true;
-        };
-        let p = exe.to_string_lossy();
-        !p.contains("/AppTranslocation/") && !p.starts_with("/Volumes/")
+        self.app_in_place
     }
 
     /// Installing replaces what is at `/usr/local/bin/broom`, except Homebrew's own link there (Intel Macs).
@@ -210,8 +215,7 @@ impl CommandLineTool {
             })
             .ok();
         });
-        // The task ends with the view; nothing keeps it alive on purpose.
-        drop(task);
+        self.task = Some(task);
     }
 }
 

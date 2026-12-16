@@ -429,15 +429,21 @@ pub fn scan() -> Vec<StartupGroup> {
 /// Used by System Scan to surface safe-to-trash orphaned startup plists.
 pub fn broken_user_agents() -> Vec<StartupItem> {
     let home = paths::home_dir();
-    let uid = current_uid();
-    let gui_overrides = read_launchctl_disabled(&format!("gui/{uid}"));
     let installed =
         AppRecognizer::installed(&["/Applications".into(), format!("{home}/Applications")]);
+    broken_user_agents_with(&installed)
+}
+
+/// Same as `broken_user_agents`, reusing an already-enumerated installed app list.
+pub fn broken_user_agents_with(installed: &[crate::recognizers::app::App]) -> Vec<StartupItem> {
+    let home = paths::home_dir();
+    let uid = current_uid();
+    let gui_overrides = read_launchctl_disabled(&format!("gui/{uid}"));
     scan_plist_dir(
         &format!("{home}/Library/LaunchAgents"),
         StartupKind::UserAgent,
         &gui_overrides,
-        &installed,
+        installed,
     )
     .into_iter()
     .filter(|i| i.broken)

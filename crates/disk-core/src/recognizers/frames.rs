@@ -512,21 +512,42 @@ mod mp4 {
 
     /// `stsz` names the count; `stts` adds the entries' counts when there is no `stsz`.
     fn read_sample_table(f: &std::fs::File, cs: u64, ce: u64, samples: &mut u64) {
+        let mut from_stsz = 0u64;
+        let mut stts_span: Option<(u64, u64)> = None;
         boxes(f, cs, ce, &mut |ty, s, e| match ty {
-            b"stsz" => *samples = u32_at(f, s + 8).unwrap_or(0) as u64,
-            b"stts" => {
-                let n = u32_at(f, s + 4).unwrap_or(0) as u64;
-                if n > 0 && n < 1 << 20 {
-                    *samples = (0..n)
-                        .filter_map(|i| u32_at(f, s + 8 + i * 8))
-                        .map(u64::from)
-                        .sum();
-                }
-            }
-            _ => {
-                let _ = e;
-            }
+            b"stsz" => from_stsz = u32_at(f, s + 8).unwrap_or(0) as u64,
+            b"stts" => stts_span = Some((s, e)),
+            _ => {}
         });
+        if from_stsz > 0 {
+            *samples = from_stsz;
+            return;
+        }
+        if let Some((s, e)) = stts_span {
+            let n = u32_at(f, s + 4).unwrap_or(0) as u64;
+            let avail = e.saturating_sub(s + 8) / 8;
+            let count = n.min(avail).min((1 << 20) - 1);
+            if count > 0 {
+                // Read stts payload in buffered 64 KiB chunks instead of one pread per entry.
+                let mut total = 0u64;
+                let mut off = s + 8;
+                let mut rem = count as usize;
+                let mut buf = vec![0u8; (rem * 8).min(64 * 1024)];
+                while rem > 0 {
+                    let entries = rem.min(buf.len() / 8);
+                    let bytes = entries * 8;
+                    if f.read_exact_at(&mut buf[..bytes], off).is_err() {
+                        break;
+                    }
+                    for chunk in buf[..bytes].as_chunks::<8>().0 {
+                        total += u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as u64;
+                    }
+                    off += bytes as u64;
+                    rem -= entries;
+                }
+                *samples = total;
+            }
+        }
     }
 
     fn read_track(f: &std::fs::File, cs: u64, ce: u64) -> Track {
@@ -593,43 +614,81 @@ mod mp4 {
 }
 
 mod mkv {
+    use std::io::BufReader;
+
     use super::*;
 
+    /// Buffered EBML reader that tracks byte offset in memory so element/block parsing avoids
+    /// per-byte `read(2)` and per-element `lseek(2)` syscalls.
+    struct MkvReader {
+        r: BufReader<std::fs::File>,
+        pos: u64,
+    }
+
+    impl MkvReader {
+        fn new(f: std::fs::File) -> Self {
+            Self {
+                r: BufReader::with_capacity(64 * 1024, f),
+                pos: 0,
+            }
+        }
+
+        #[inline]
+        fn read_u8(&mut self) -> Option<u8> {
+            let mut b = [0u8; 1];
+            self.r.read_exact(&mut b).ok()?;
+            self.pos += 1;
+            Some(b[0])
+        }
+
+        #[inline]
+        fn seek_to(&mut self, target: u64) -> Option<()> {
+            if target == self.pos {
+                return Some(());
+            }
+            let diff = target as i128 - self.pos as i128;
+            if let Ok(rel) = i64::try_from(diff) {
+                self.r.seek_relative(rel).ok()?;
+            } else {
+                self.r.seek(SeekFrom::Start(target)).ok()?;
+            }
+            self.pos = target;
+            Some(())
+        }
+    }
+
     /// A variable-size integer; `strip` drops the length marker from the value.
-    fn vint(f: &mut std::fs::File, strip: bool) -> Option<(u64, u8)> {
-        let mut first = [0u8; 1];
-        f.read_exact(&mut first).ok()?;
-        let len = if first[0] == 0 {
+    fn vint(f: &mut MkvReader, strip: bool) -> Option<(u64, u8)> {
+        let first = f.read_u8()?;
+        let len = if first == 0 {
             8
         } else {
-            (first[0].leading_zeros() | 1) as u8
+            (first.leading_zeros() | 1) as u8
         };
         let mut v = if strip {
-            (first[0] & (0xFF >> len)) as u64
+            (first & (0xFF >> len)) as u64
         } else {
-            first[0] as u64
+            first as u64
         };
         for _ in 1..len {
-            let mut b = [0u8; 1];
-            f.read_exact(&mut b).ok()?;
-            v = (v << 8) | b[0] as u64;
+            let b = f.read_u8()?;
+            v = (v << 8) | b as u64;
         }
         Some((v, len))
     }
 
-    fn uint(f: &mut std::fs::File, size: u64) -> Option<u64> {
+    fn uint(f: &mut MkvReader, size: u64) -> Option<u64> {
         let mut v = 0u64;
         for _ in 0..size.min(8) {
-            let mut b = [0u8; 1];
-            f.read_exact(&mut b).ok()?;
-            v = (v << 8) | b[0] as u64;
+            let b = f.read_u8()?;
+            v = (v << 8) | b as u64;
         }
         Some(v)
     }
 
     /// One element at the reading position; the position is left at its content.
-    fn element(f: &mut std::fs::File, end: u64) -> Option<(u64, u64)> {
-        if f.stream_position().ok()? >= end {
+    fn element(f: &mut MkvReader, end: u64) -> Option<(u64, u64)> {
+        if f.pos >= end {
             return None;
         }
         let (id, _) = vint(f, false)?;
@@ -639,20 +698,17 @@ mod mkv {
 
     /// Counts the blocks of the video tracks in a cluster, or in a block group (`inner`).
     fn count_blocks(
-        f: &mut std::fs::File,
+        f: &mut MkvReader,
         end: u64,
         video: &HashSet<u64>,
         inner: bool,
         counts: &mut HashMap<u64, u64>,
     ) {
-        while f.stream_position().is_ok_and(|p| p < end) {
+        while f.pos < end {
             let Some((id, s)) = element(f, end) else {
                 return;
             };
-            let Ok(start) = f.stream_position() else {
-                return;
-            };
-            let e = start + s;
+            let e = f.pos.saturating_add(s);
             if (inner && id == 0xA1) || (!inner && id == 0xA3) {
                 if let Some((track, _)) = vint(f, true)
                     && video.contains(&track)
@@ -662,20 +718,21 @@ mod mkv {
             } else if !inner && id == 0xA0 {
                 count_blocks(f, e, video, true, counts);
             }
-            if f.seek(SeekFrom::Start(e)).is_err() {
+            if f.seek_to(e).is_none() {
                 return;
             }
         }
     }
 
     pub fn video_frames(path: &str) -> Option<f64> {
-        let mut f = std::fs::File::open(path).ok()?;
-        let len = f.metadata().ok()?.len();
+        let file = std::fs::File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        let mut f = MkvReader::new(file);
         let mut video: HashSet<u64> = HashSet::new();
         let mut counts: HashMap<u64, u64> = HashMap::new();
         let mut in_segment = false;
         while let Some((id, size)) = element(&mut f, len) {
-            let content_end = f.stream_position().ok()? + size;
+            let content_end = f.pos.saturating_add(size);
             match id {
                 0x18538067 => in_segment = true,
                 // Tracks
@@ -684,7 +741,7 @@ mod mkv {
                     let mut number = 0u64;
                     let mut is_video = false;
                     while let Some((id, s)) = element(&mut f, end) {
-                        let e = f.stream_position().ok()? + s;
+                        let e = f.pos.saturating_add(s);
                         match id {
                             0xAE => {
                                 end = e;
@@ -693,7 +750,7 @@ mod mkv {
                             0x83 => is_video = uint(&mut f, s)? == 1,
                             _ => {}
                         }
-                        f.seek(SeekFrom::Start(e)).ok()?;
+                        f.seek_to(e)?;
                     }
                     if is_video {
                         video.insert(number);
@@ -702,11 +759,11 @@ mod mkv {
                 // Cluster
                 0x1F43B675 if in_segment => {
                     count_blocks(&mut f, content_end, &video, false, &mut counts);
-                    f.seek(SeekFrom::Start(content_end)).ok()?;
+                    f.seek_to(content_end)?;
                 }
                 _ => {}
             }
-            f.seek(SeekFrom::Start(content_end)).ok()?;
+            f.seek_to(content_end)?;
         }
         let n: u64 = counts.values().sum();
         (n > 0).then_some(n as f64)

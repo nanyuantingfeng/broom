@@ -68,6 +68,8 @@ pub const DENIED_SUFFIXES: [&str; 5] = [
     ".fcpbundle",
 ];
 
+static HOME_LIBRARY: LazyLock<String> = LazyLock::new(|| format!("{}/Library", home()));
+
 /// True if the path must never be deleted or trashed by Broom.
 pub fn is_denied(path: &str) -> bool {
     let p = firmlinks::user_path(&paths::standardize(path));
@@ -75,20 +77,19 @@ pub fn is_denied(path: &str) -> bool {
     if p == h
         || p == "/"
         || p == "/Users"
-        || p == format!("{h}/Library")
+        || p == *HOME_LIBRARY
         || p == "/Volumes"
         || DENIED_FOLDERS.contains(&p)
     {
         return true;
     }
-    // A disk's own root folder.
-    if volume::is_volume_root(&p) {
+    // A disk's own root folder (`/` and `/System/...` are already denied above).
+    if p.starts_with("/Volumes/") && volume::is_volume_root(&p) {
         return true;
     }
-    if DENIED_PREFIXES
-        .iter()
-        .any(|d| p == *d || p.starts_with(&format!("{d}/")))
-    {
+    if DENIED_PREFIXES.iter().any(|d| {
+        p == *d || (p.starts_with(d.as_str()) && p.as_bytes().get(d.len()) == Some(&b'/'))
+    }) {
         return true;
     }
     p.split('/')

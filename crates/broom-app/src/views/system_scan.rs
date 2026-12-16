@@ -570,69 +570,78 @@ impl Render for SystemScanView {
         };
 
         let q = self.query.trim().to_lowercase();
-        let filtered_cats: Vec<SystemCategory> = report
-            .as_ref()
-            .map(|r| {
-                r.categories
-                    .iter()
-                    .filter_map(|cat| {
-                        let groups: Vec<SystemJunkGroup> = cat
-                            .groups
+        let filtered_storage: Option<Vec<SystemCategory>> = if q.is_empty() {
+            None
+        } else {
+            Some(
+                report
+                    .as_ref()
+                    .map(|r| {
+                        r.categories
                             .iter()
-                            .filter_map(|g| {
-                                let g_match = q.is_empty()
-                                    || g.title.to_lowercase().contains(&q)
-                                    || g.description.to_lowercase().contains(&q);
-                                let items: Vec<ReclaimItem> = g
-                                    .items
+                            .filter_map(|cat| {
+                                let groups: Vec<SystemJunkGroup> = cat
+                                    .groups
                                     .iter()
-                                    .filter(|i| {
-                                        g_match
-                                            || i.label.to_lowercase().contains(&q)
-                                            || i.path
-                                                .as_deref()
-                                                .is_some_and(|p| p.to_lowercase().contains(&q))
+                                    .filter_map(|g| {
+                                        let g_match = g.title.to_lowercase().contains(&q)
+                                            || g.description.to_lowercase().contains(&q);
+                                        let items: Vec<ReclaimItem> = if g_match {
+                                            g.items.clone()
+                                        } else {
+                                            g.items
+                                                .iter()
+                                                .filter(|i| {
+                                                    i.label.to_lowercase().contains(&q)
+                                                        || i.path.as_deref().is_some_and(|p| {
+                                                            p.to_lowercase().contains(&q)
+                                                        })
+                                                })
+                                                .cloned()
+                                                .collect()
+                                        };
+                                        (!items.is_empty()).then(|| SystemJunkGroup {
+                                            id: g.id.clone(),
+                                            title: g.title.clone(),
+                                            description: g.description.clone(),
+                                            app_path: g.app_path.clone(),
+                                            items,
+                                        })
                                     })
-                                    .cloned()
                                     .collect();
-                                (!items.is_empty()).then(|| SystemJunkGroup {
-                                    id: g.id.clone(),
-                                    title: g.title.clone(),
-                                    description: g.description.clone(),
-                                    app_path: g.app_path.clone(),
-                                    items,
+                                (!groups.is_empty()).then_some(SystemCategory {
+                                    kind: cat.kind,
+                                    groups,
                                 })
                             })
-                            .collect();
-                        (!groups.is_empty()).then_some(SystemCategory {
-                            kind: cat.kind,
-                            groups,
-                        })
+                            .collect()
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
+                    .unwrap_or_default(),
+            )
+        };
+        let filtered_cats: &[SystemCategory] = match (&filtered_storage, &report) {
+            (Some(v), _) => v.as_slice(),
+            (None, Some(r)) => r.categories.as_slice(),
+            (None, None) => &[],
+        };
 
-        let all_visible_items: Vec<&ReclaimItem> = filtered_cats
-            .iter()
-            .flat_map(|c| c.groups.iter())
-            .flat_map(|g| g.items.iter())
-            .collect();
-        let all_ids: Vec<String> = all_visible_items.iter().map(|i| i.id.clone()).collect();
-        let pre_ids: Vec<String> = all_visible_items
-            .iter()
-            .filter(|i| i.preselected)
-            .map(|i| i.id.clone())
-            .collect();
-        let non_pre_ids: Vec<String> = all_visible_items
-            .iter()
-            .filter(|i| !i.preselected)
-            .map(|i| i.id.clone())
-            .collect();
-        let visible_group_ids: Vec<String> = filtered_cats
-            .iter()
-            .flat_map(|c| c.groups.iter().map(|g| g.id.clone()))
-            .collect();
+        let mut all_ids: Vec<String> = Vec::new();
+        let mut pre_ids: Vec<String> = Vec::new();
+        let mut non_pre_ids: Vec<String> = Vec::new();
+        let mut visible_group_ids: Vec<String> = Vec::new();
+        for cat in filtered_cats {
+            for g in &cat.groups {
+                visible_group_ids.push(g.id.clone());
+                for i in &g.items {
+                    all_ids.push(i.id.clone());
+                    if i.preselected {
+                        pre_ids.push(i.id.clone());
+                    } else {
+                        non_pre_ids.push(i.id.clone());
+                    }
+                }
+            }
+        }
         let all_expanded = !visible_group_ids.is_empty()
             && visible_group_ids
                 .iter()
@@ -642,9 +651,12 @@ impl Render for SystemScanView {
         let selected_items: Vec<ReclaimItem> = report
             .as_ref()
             .map(|r| {
-                r.all_items()
-                    .into_iter()
+                r.categories
+                    .iter()
+                    .flat_map(|c| c.groups.iter())
+                    .flat_map(|g| g.items.iter())
                     .filter(|i| selection.contains(&i.id))
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default();

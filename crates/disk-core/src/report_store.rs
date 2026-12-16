@@ -1,6 +1,7 @@
 //! Where the last report lives, shared by the CLI and the app, and the history of sizes.
 
 use std::collections::HashMap;
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use crate::fmt;
@@ -24,17 +25,22 @@ pub fn report_path_for(uuid: &str) -> PathBuf {
 
 pub fn save(report: &Report, to: &Path) {
     let _ = crate::store::ensure();
-    if let Ok(d) = serde_json::to_vec(report) {
-        let tmp = format!("{}.tmp", to.display());
-        let tmp = Path::new(&tmp);
-        if std::fs::write(tmp, &d).is_ok() {
-            let _ = std::fs::rename(tmp, to);
-        }
+    let tmp_str = format!("{}.tmp", to.display());
+    let tmp = Path::new(&tmp_str);
+    let ok = std::fs::File::create(tmp).ok().is_some_and(|f| {
+        let mut w = BufWriter::with_capacity(64 * 1024, f);
+        serde_json::to_writer(&mut w, report).is_ok() && w.flush().is_ok()
+    });
+    if ok {
+        let _ = std::fs::rename(tmp, to);
+    } else {
+        let _ = std::fs::remove_file(tmp);
     }
 }
 
 pub fn load(from: &Path) -> Option<Report> {
-    serde_json::from_slice(&std::fs::read(from).ok()?).ok()
+    let f = std::fs::File::open(from).ok()?;
+    serde_json::from_reader(BufReader::with_capacity(64 * 1024, f)).ok()
 }
 
 pub fn load_index(from: &Path) -> Option<ScanTree> {
@@ -57,6 +63,8 @@ pub fn write_history(r: &Report) {
         return;
     };
     let day = Store::today(fmt::now());
+    // Compute volume info before acquiring the SQLite write lock.
+    let v = VolumeInfo::of(crate::firmlinks::DATA_ROOT);
     let _ = store.run("BEGIN IMMEDIATE", &[]);
     for t in &r.things {
         if t.bytes == 0 {
@@ -67,7 +75,6 @@ pub fn write_history(r: &Report) {
             &[Value::Text(Some(day.clone())), Value::Text(Some(t.id.clone())), Value::Text(Some(t.kind.as_str().to_string())), Value::Text(Some(t.title.clone())), Value::Int(t.bytes as i64), Value::Int(t.reclaimable() as i64)],
         );
     }
-    let v = VolumeInfo::of(crate::firmlinks::DATA_ROOT);
     let _ = store.run(
         "INSERT OR REPLACE INTO volume_history(day, used, free, scanned) VALUES(?,?,?,?)",
         &[

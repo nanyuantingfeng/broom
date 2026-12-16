@@ -57,7 +57,11 @@ pub fn all(tree: &ScanTree, sleep_after_days: i64, skip: &[String], log: &dyn Fn
     let apps = AppDataRecognizer::recognize(&ctx);
     let system = SystemRecognizer::recognize(&ctx, &volume);
     log(&fmt::l("识别已安装的应用…", "Finding installed apps…"));
-    let installed = AppRecognizer::recognize(&ctx, None, None, &[], &[]);
+    let app_list = AppRecognizer::installed(&[
+        "/Applications".to_string(),
+        format!("{}/Applications", ctx.home),
+    ]);
+    let installed = AppRecognizer::recognize_with_installed(&ctx, &app_list, None, &[], &[]);
     let app_caches: Vec<String> = installed
         .iter()
         .flat_map(|t| t.items.iter())
@@ -74,10 +78,6 @@ pub fn all(tree: &ScanTree, sleep_after_days: i64, skip: &[String], log: &dyn Fn
         .chain(system)
         .chain(installed)
         .collect();
-    let app_list = AppRecognizer::installed(&[
-        "/Applications".to_string(),
-        format!("{}/Applications", ctx.home),
-    ]);
     log(&fmt::l("查找其他大文件…", "Finding other large files…"));
     // Only what nothing else lists: every item's own path and whatever its action removes.
     let covered: Vec<String> = all
@@ -175,10 +175,11 @@ pub fn external(
 }
 
 /// Items whose data is partly shared (clones / hard links) get an exact "what deleting this
-/// alone frees" by scanning just that item.
+/// alone frees" by scanning all qualifying roots in a single parallel `SharedAccounting` pass.
 fn refine_shared(things: &mut [Thing], off_limits: &[String]) {
-    for t in things.iter_mut() {
-        for i in t.items.iter_mut() {
+    let mut targets: Vec<(usize, usize, String)> = Vec::new();
+    for (ti, t) in things.iter().enumerate() {
+        for (ii, i) in t.items.iter().enumerate() {
             if !i.estimate_is_lower_bound || i.bytes <= i.estimate + 50_000_000 {
                 continue;
             }
@@ -188,29 +189,38 @@ fn refine_shared(things: &mut [Thing], off_limits: &[String]) {
             if privacy::is_inside(path, off_limits) {
                 continue;
             }
-            let Some(acct) =
-                crate::shared_accounting::SharedAccounting::new(std::slice::from_ref(path))
-            else {
-                continue;
-            };
-            let f = acct.freed(&HashSet::from([0]));
-            i.estimate = f.total();
-            i.estimate_is_lower_bound = false;
-            if f.total() < 1_000_000 {
-                i.preselected = false;
-            }
-            if f.trapped >= 10_000_000 {
-                i.warnings.push(fmt::l(
-                    &format!(
-                        "其中 {} 和别处共享（克隆或硬链接），单删这一项腾不出来",
-                        fmt::bytes(f.trapped)
-                    ),
-                    &format!(
-                        "{} is shared with other places and stays allocated",
-                        fmt::bytes(f.trapped)
-                    ),
-                ));
-            }
+            targets.push((ti, ii, path.clone()));
+        }
+    }
+    if targets.is_empty() {
+        return;
+    }
+    let paths: Vec<String> = targets.iter().map(|(_, _, p)| p.clone()).collect();
+    let Some(acct) = crate::shared_accounting::SharedAccounting::new(&paths) else {
+        return;
+    };
+    let mut single = HashSet::with_capacity(1);
+    for (root_idx, (ti, ii, _)) in targets.into_iter().enumerate() {
+        single.clear();
+        single.insert(root_idx);
+        let f = acct.freed(&single);
+        let i = &mut things[ti].items[ii];
+        i.estimate = f.total();
+        i.estimate_is_lower_bound = false;
+        if f.total() < 1_000_000 {
+            i.preselected = false;
+        }
+        if f.trapped >= 10_000_000 {
+            i.warnings.push(fmt::l(
+                &format!(
+                    "其中 {} 和别处共享（克隆或硬链接），单删这一项腾不出来",
+                    fmt::bytes(f.trapped)
+                ),
+                &format!(
+                    "{} is shared with other places and stays allocated",
+                    fmt::bytes(f.trapped)
+                ),
+            ));
         }
     }
 }

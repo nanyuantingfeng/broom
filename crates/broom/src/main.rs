@@ -15,7 +15,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use disk_core::agent_sessions::{self, AgentKind, SessionEntryKind};
@@ -231,7 +230,9 @@ fn load_tree(max_age: f64, rescan: bool) -> Option<ScanTree> {
                             start.elapsed().as_secs_f64()
                         ),
                     ));
-                    let _ = t.save(&index_path());
+                    if changed > 0 {
+                        let _ = t.save(&index_path());
+                    }
                     return Some(t);
                 }
                 CatchUp::NeedsRescan(why) => {
@@ -623,20 +624,28 @@ fn current_report(args: &Args) -> Option<Report> {
 
 /// Ctrl-C during a run: the first one stops it at the next step, so the item being done is
 /// reported and journaled instead of the process dying mid-item; a second one quits at once.
-static STOP: std::sync::LazyLock<Arc<AtomicBool>> =
-    std::sync::LazyLock::new(|| Arc::new(AtomicBool::new(false)));
+static STOP: AtomicBool = AtomicBool::new(false);
+static STOP_IS_ZH: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_interrupt(_: libc::c_int) {
     if STOP.swap(true, Ordering::SeqCst) {
-        std::process::exit(130);
+        // SAFETY: `_exit` is async-signal-safe; avoids running non-reentrant stdio/atexit handlers.
+        unsafe { libc::_exit(130) };
     }
-    err(&l(
-        "正在停止…（再按一次 Ctrl-C 立刻退出）",
-        "Stopping… (Ctrl-C again quits at once)",
-    ));
+    let msg: &[u8] = if STOP_IS_ZH.load(Ordering::Relaxed) {
+        "正在停止…（再按一次 Ctrl-C 立刻退出）\n".as_bytes()
+    } else {
+        b"Stopping... (Ctrl-C again quits at once)\n"
+    };
+    // SAFETY: `libc::write` to STDERR_FILENO with a static byte slice is async-signal-safe.
+    unsafe {
+        let _ = libc::write(libc::STDERR_FILENO, msg.as_ptr().cast(), msg.len());
+    }
 }
 
 fn stop_on_interrupt() {
+    STOP.store(false, Ordering::SeqCst);
+    STOP_IS_ZH.store(l("1", "") == "1", Ordering::Relaxed);
     // SAFETY: installing a signal handler.
     unsafe {
         libc::signal(
@@ -699,9 +708,8 @@ fn run_plan(items: &[ReclaimItem], execute: bool, disk: Option<&ExternalVolume>)
         .unwrap_or(firmlinks::DATA_ROOT);
     let before = VolumeInfo::free_bytes(mount);
     let mut done = 0;
-    let stop = Arc::clone(&STOP);
     let outcomes = Executor::new(store.as_ref(), |_: &str| {})
-        .is_cancelled(move || stop.load(Ordering::SeqCst))
+        .is_cancelled(|| STOP.load(Ordering::SeqCst))
         .run(items);
     for o in &outcomes {
         match o.status {
@@ -1482,37 +1490,7 @@ fn print_child(tree: &ScanTree, c: NodeID) {
     );
 }
 
-/// Pretty JSON with keys in sorted order, as `JSONEncoder` with `.sortedKeys` prints it.
+/// Pretty JSON with keys in sorted order (`serde_json::Map` is backed by `BTreeMap`).
 fn pretty_sorted(v: &serde_json::Value) -> String {
-    let mut sorted = serde_json::Value::Null;
-    sort_into(v, &mut sorted);
-    serde_json::to_string_pretty(&sorted).unwrap_or_default()
-}
-
-fn sort_into(src: &serde_json::Value, dst: &mut serde_json::Value) {
-    match src {
-        serde_json::Value::Object(o) => {
-            let mut keys: Vec<&String> = o.keys().collect();
-            keys.sort();
-            let mut out = serde_json::Map::new();
-            for k in keys {
-                let mut v = serde_json::Value::Null;
-                sort_into(&o[k], &mut v);
-                out.insert(k.clone(), v);
-            }
-            *dst = serde_json::Value::Object(out);
-        }
-        serde_json::Value::Array(a) => {
-            let out = a
-                .iter()
-                .map(|x| {
-                    let mut v = serde_json::Value::Null;
-                    sort_into(x, &mut v);
-                    v
-                })
-                .collect();
-            *dst = serde_json::Value::Array(out);
-        }
-        other => *dst = other.clone(),
-    }
+    serde_json::to_string_pretty(v).unwrap_or_default()
 }

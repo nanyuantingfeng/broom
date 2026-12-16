@@ -603,21 +603,23 @@ fn check_unpacked(archive: &str, dir: &str, version: &AppVersion) -> Result<Stri
 
 /// The item-replacement directory Foundation makes for `installed`: a new, empty folder on its volume.
 fn replacement_directory(installed: &str) -> Result<String, UpdateError> {
-    let url = NSURL::from_file_path(installed)
-        .ok_or_else(|| UpdateError::Other(format!("no file URL for {installed}")))?;
-    NSFileManager::defaultManager()
-        .URLForDirectory_inDomain_appropriateForURL_create_error(
-            NSSearchPathDirectory::ItemReplacementDirectory,
-            NSSearchPathDomainMask::UserDomainMask,
-            Some(&url),
-            true,
-        )
-        .map_err(|e| UpdateError::Other(e.localizedDescription().to_string()))
-        .and_then(|dir| {
-            dir.to_file_path()
-                .map(|p| p.to_string_lossy().into_owned())
-                .ok_or_else(no_path)
-        })
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::from_file_path(installed)
+            .ok_or_else(|| UpdateError::Other(format!("no file URL for {installed}")))?;
+        NSFileManager::defaultManager()
+            .URLForDirectory_inDomain_appropriateForURL_create_error(
+                NSSearchPathDirectory::ItemReplacementDirectory,
+                NSSearchPathDomainMask::UserDomainMask,
+                Some(&url),
+                true,
+            )
+            .map_err(|e| UpdateError::Other(e.localizedDescription().to_string()))
+            .and_then(|dir| {
+                dir.to_file_path()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .ok_or_else(no_path)
+            })
+    })
 }
 
 fn no_path() -> UpdateError {

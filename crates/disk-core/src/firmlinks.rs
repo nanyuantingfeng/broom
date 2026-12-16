@@ -3,6 +3,7 @@
 use std::sync::LazyLock;
 
 pub const DATA_ROOT: &str = "/System/Volumes/Data";
+const DATA_ROOT_SLASH: &str = "/System/Volumes/Data/";
 
 /// (user-visible prefix, data-relative prefix), longest data prefix first.
 static TABLE: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
@@ -33,25 +34,39 @@ static TABLE: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
     t
 });
 
+#[inline]
+fn has_path_prefix(s: &str, prefix: &str) -> bool {
+    s == prefix || (s.starts_with(prefix) && s.as_bytes().get(prefix.len()) == Some(&b'/'))
+}
+
 pub fn user_path(p: &str) -> String {
-    let Some(rel) = p.strip_prefix(&format!("{DATA_ROOT}/")) else {
+    let Some(rel) = p.strip_prefix(DATA_ROOT_SLASH) else {
         return p.to_string();
     };
     for (user, data) in TABLE.iter() {
-        if rel == data || rel.starts_with(&format!("{data}/")) {
-            return format!("{user}{}", &rel[data.len()..]);
+        if has_path_prefix(rel, data) {
+            let rest = &rel[data.len()..];
+            let mut out = String::with_capacity(user.len() + rest.len());
+            out.push_str(user);
+            out.push_str(rest);
+            return out;
         }
     }
     p.to_string()
 }
 
 pub fn data_path(p: &str) -> String {
-    if p.starts_with(DATA_ROOT) {
+    if has_path_prefix(p, DATA_ROOT) {
         return p.to_string();
     }
     for (user, data) in TABLE.iter() {
-        if p == user || p.starts_with(&format!("{user}/")) {
-            return format!("{DATA_ROOT}/{data}{}", &p[user.len()..]);
+        if has_path_prefix(p, user) {
+            let rest = &p[user.len()..];
+            let mut out = String::with_capacity(DATA_ROOT_SLASH.len() + data.len() + rest.len());
+            out.push_str(DATA_ROOT_SLASH);
+            out.push_str(data);
+            out.push_str(rest);
+            return out;
         }
     }
     p.to_string()

@@ -64,6 +64,45 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Buffer size for `getattrlistbulk` directory reads.
+pub const BULK_BUF: usize = 128 * 1024;
+
+/// The kernel's own listing of one directory level, through `getattrlistbulk`, reusing a
+/// caller-owned buffer so hot scans avoid per-directory 128 KiB allocations and zero-fills.
+pub fn getattrlistbulk_dir_with_buf(
+    fd: c_int,
+    attrs: &mut libc::attrlist,
+    buf: &mut [u8],
+    mut read: impl FnMut(&[u8]),
+) -> io::Result<()> {
+    let cap = buf.len();
+    loop {
+        // SAFETY: buffer and attribute list are valid for the call's size.
+        let n = unsafe {
+            getattrlistbulk(
+                fd,
+                attrs as *mut libc::attrlist as *mut c_void,
+                buf.as_mut_ptr() as *mut c_void,
+                cap,
+                (libc::FSOPT_ATTR_CMN_EXTENDED | FSOPT_NOFOLLOW) as u64,
+            )
+        };
+        if n < 0 {
+            return Err(errno());
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        let mut e = 0;
+        for _ in 0..n {
+            let elen = u32::from_ne_bytes(buf[e..e + 4].try_into().expect("4 bytes")) as usize;
+            let entry = &buf[e + 4..e + elen];
+            e += elen;
+            read(entry);
+        }
+    }
+}
+
 /// The kernel's own listing of one directory level, through `getattrlistbulk`.
 ///
 /// `attrs` is the attribute list to ask for; `read` turns one entry buffer into a value.
@@ -72,36 +111,14 @@ pub fn getattrlistbulk_dir<T>(
     attrs: &mut libc::attrlist,
     mut read: impl FnMut(&[u8]) -> Option<T>,
 ) -> io::Result<Vec<T>> {
-    const BULK_BUF: usize = 128 * 1024;
     let mut buf = vec![0u8; BULK_BUF];
     let mut out = Vec::new();
-    loop {
-        // SAFETY: buffer and attribute list are valid for the call's size.
-        let n = unsafe {
-            getattrlistbulk(
-                fd,
-                attrs as *mut libc::attrlist as *mut c_void,
-                buf.as_mut_ptr() as *mut c_void,
-                BULK_BUF,
-                (libc::FSOPT_ATTR_CMN_EXTENDED | FSOPT_NOFOLLOW) as u64,
-            )
-        };
-        if n < 0 {
-            return Err(errno());
+    getattrlistbulk_dir_with_buf(fd, attrs, &mut buf, |entry| {
+        if let Some(v) = read(entry) {
+            out.push(v);
         }
-        if n == 0 {
-            return Ok(out);
-        }
-        let mut e = 0;
-        for _ in 0..n {
-            let elen = u32::from_ne_bytes(buf[e..e + 4].try_into().expect("4 bytes")) as usize;
-            let entry = &buf[e + 4..e + elen];
-            e += elen;
-            if let Some(v) = read(entry) {
-                out.push(v);
-            }
-        }
-    }
+    })?;
+    Ok(out)
 }
 
 /// Puts a worker thread at utility QoS (live updates, so they never get in the way).

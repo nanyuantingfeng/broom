@@ -87,11 +87,17 @@ impl ProjectRecognizer {
         let mut projects: BTreeMap<NodeID, Project> = BTreeMap::new();
 
         // Walk with an explicit stack that carries the owning project.
-        let mut stack: Vec<(NodeID, Option<NodeID>)> = tree
-            .children(ScanTree::ROOT)
-            .into_iter()
-            .map(|c| (c, None))
-            .collect();
+        // When restricted to the home folder, start directly at `home` to avoid materializing
+        // paths for hundreds of thousands of system/Library directories.
+        let home_node = (!ctx.allow_any_path).then(|| tree.find(home)).flatten();
+        let mut stack: Vec<(NodeID, Option<NodeID>)> = match home_node {
+            Some(hn) => vec![(hn, None)],
+            None => tree
+                .children(ScanTree::ROOT)
+                .into_iter()
+                .map(|c| (c, None))
+                .collect(),
+        };
         while let Some((i, mut owner)) = stack.pop() {
             let n = tree.node(i);
             if n.flags() & F_DIR == 0 {
@@ -99,6 +105,16 @@ impl ProjectRecognizer {
                     Self::bump_source(projects.get_mut(&o).expect("owner is a project"), n.mtime());
                 }
                 continue;
+            }
+            let name = tree.name(i);
+            // Fast name-based exclusions before reconstructing the full path string.
+            if !ctx.allow_any_path && home_node.is_some() && Some(i) != home_node {
+                if name.starts_with('.') && name != ".git" {
+                    continue;
+                }
+                if tree.parent(i) == home_node && name == "Library" {
+                    continue;
+                }
             }
             let path = tree.path(i);
             if !ctx.allow_any_path && Self::is_excluded(&path, home) {
@@ -112,7 +128,6 @@ impl ProjectRecognizer {
             if path.ends_with("/bun/install/global") {
                 continue;
             }
-            let name = tree.name(i);
 
             if let Some(o) = owner
                 && let Some(art) = Self::artifact(tree, i, name, &projects[&o])
@@ -172,13 +187,14 @@ impl ProjectRecognizer {
         let git_results = Self::git_statuses(&checks);
 
         let all_paths: HashSet<String> = projects.values().map(|p| p.path.clone()).collect();
+        let mut project_activity = ctx.activity.batch_project_activity(&all_paths);
         let mut things: Vec<Thing> = Vec::new();
         let mut venvs: Vec<VenvRef> = Vec::new();
         for p in projects.values() {
             if p.artifacts.is_empty() && p.small_caches.is_empty() {
                 continue;
             }
-            let mut activity = ctx.activity.last_activity_for_project(&p.path, &all_paths);
+            let mut activity = project_activity.remove(&p.path);
             if p.newest_source > 0 {
                 let d = p.newest_source as f64;
                 if activity.as_ref().is_none_or(|a| d > a.date) {
@@ -508,53 +524,66 @@ impl ProjectRecognizer {
         found
     }
 
-    /// One `git` question per check, all asked at once.
+    /// Runs git checks across a bounded worker pool to avoid thread/FD spikes on large repos.
     fn git_statuses(checks: &[(NodeID, String, String)]) -> BTreeMap<NodeID, GitStatus> {
         let mut out: BTreeMap<NodeID, GitStatus> = BTreeMap::new();
+        if checks.is_empty() {
+            return out;
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let n_workers = checks.len().min(crate::sys::default_threads().min(8));
         std::thread::scope(|s| {
-            let handles: Vec<_> = checks
-                .iter()
-                .map(|c| {
-                    s.spawn(move || {
-                        let ignored = shell::run_full(
-                            &[
-                                "git".into(),
-                                "-C".into(),
-                                c.2.clone(),
-                                "check-ignore".into(),
-                                "-q".into(),
-                                c.1.clone(),
-                            ],
-                            Some(&c.2),
-                            10.0,
-                            &[],
-                            &|| false,
-                        )
-                        .ok();
-                        let tracked = shell::run_full(
-                            &[
-                                "git".into(),
-                                "-C".into(),
-                                c.2.clone(),
-                                "ls-files".into(),
-                                "--".into(),
-                                c.1.clone(),
-                            ],
-                            Some(&c.2),
-                            20.0,
-                            &[],
-                            &|| false,
-                        )
-                        .stdout
-                        .chars()
-                        .any(|c| !c.is_whitespace());
-                        (c.0, GitStatus { ignored, tracked })
+            let handles: Vec<_> = (0..n_workers)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut mine = Vec::new();
+                        loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if idx >= checks.len() {
+                                break;
+                            }
+                            let c = &checks[idx];
+                            let ignored = shell::run_full(
+                                &[
+                                    "git".into(),
+                                    "-C".into(),
+                                    c.2.clone(),
+                                    "check-ignore".into(),
+                                    "-q".into(),
+                                    c.1.clone(),
+                                ],
+                                Some(&c.2),
+                                10.0,
+                                &[],
+                                &|| false,
+                            )
+                            .ok();
+                            let tracked = shell::run_full(
+                                &[
+                                    "git".into(),
+                                    "-C".into(),
+                                    c.2.clone(),
+                                    "ls-files".into(),
+                                    "--".into(),
+                                    c.1.clone(),
+                                ],
+                                Some(&c.2),
+                                20.0,
+                                &[],
+                                &|| false,
+                            )
+                            .stdout
+                            .chars()
+                            .any(|ch| !ch.is_whitespace());
+                            mine.push((c.0, GitStatus { ignored, tracked }));
+                        }
+                        mine
                     })
                 })
                 .collect();
             for h in handles {
-                if let Ok((node, status)) = h.join() {
-                    out.insert(node, status);
+                if let Ok(items) = h.join() {
+                    out.extend(items);
                 }
             }
         });

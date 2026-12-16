@@ -54,7 +54,9 @@ pub fn load(path: &Path) -> Option<Plist> {
     Some(from_value(&v))
 }
 
-/// One string value of a property list file.
+/// One string value of a property list file (reads the requested key directly without
+/// converting the entire plist dictionary or debug-formatting binary blobs).
 pub fn string(path: &str, key: &str) -> Option<String> {
-    load(Path::new(path))?.get(key)?.as_str().map(String::from)
+    let v: plist::Value = plist::from_file(Path::new(path)).ok()?;
+    v.as_dictionary()?.get(key)?.as_string().map(String::from)
 }

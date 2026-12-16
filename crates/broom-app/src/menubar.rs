@@ -226,11 +226,7 @@ unsafe fn rebuild_menu(
 
     menu.addItem(&NSMenuItem::separatorItem(mtm));
 
-    let target = MENU_TARGET.get_or_init(|| {
-        let t: Retained<MenuTarget> = unsafe { MenuTarget::new() };
-        std::mem::forget(t.clone());
-        t
-    });
+    let target = MENU_TARGET.get_or_init(|| unsafe { MenuTarget::new() });
 
     let open = NSMenuItem::new(mtm);
     open.setTitle(&title(disk_core::fmt::l("打开主窗口", "Open Main Window")));

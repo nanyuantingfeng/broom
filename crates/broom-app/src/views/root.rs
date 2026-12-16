@@ -183,12 +183,18 @@ impl RootView {
                 match hit {
                     Some(disk) => {
                         let model = self.model.clone();
-                        let view = self
+                        // Recreate if the disk was ejected and re-plugged (new ExternalDisk entity).
+                        let needs_new = self
                             .external_views
-                            .entry(id.clone())
-                            .or_insert_with(|| cx.new(|cx| ExternalDiskView::new(model, disk, cx)))
-                            .clone();
-                        view.into_any_element()
+                            .get(id)
+                            .is_none_or(|v| v.read(cx).disk != disk);
+                        if needs_new {
+                            let view = cx.new(|cx| ExternalDiskView::new(model, disk, cx));
+                            self.external_views.insert(id.clone(), view.clone());
+                            view.into_any_element()
+                        } else {
+                            self.external_views[id].clone().into_any_element()
+                        }
                     }
                     None => self.overview.clone().into_any_element(),
                 }
@@ -360,13 +366,14 @@ impl RootView {
             .iter()
             .map(|d| {
                 let d = d.read(cx);
+                let rec = d.reclaimable();
                 SidebarRow {
                     id: ElementId::Name(format!("disk-{}", d.id).into()),
                     page: Page::Disk(d.id.clone()),
                     title: d.volume.name.clone(),
                     icon: IconName::HardDrive,
                     color: None,
-                    number: (d.reclaimable() > 0).then(|| fmt_bytes(d.reclaimable())),
+                    number: (rec > 0).then(|| fmt_bytes(rec)),
                     busy: d.is_busy(),
                 }
             })
@@ -374,33 +381,34 @@ impl RootView {
         let has_externals = !ext_rows.is_empty();
         let has_update = self.updater.read(cx).release().is_some();
 
+        let sys_rec = m.system_scan_reclaimable();
         let system_scan_row = SidebarRow {
             id: ElementId::Name("page-SystemScan".into()),
             page: Page::SystemScan,
             title: l("系统扫描", "System Scan"),
             icon: IconName::Sparkles,
             color: Some(rgb(0xf59e0b)),
-            number: (m.system_scan_reclaimable() > 0)
-                .then(|| fmt_bytes(m.system_scan_reclaimable())),
+            number: (sys_rec > 0).then(|| fmt_bytes(sys_rec)),
             busy: m.system_scan_loading,
         };
+        let agent_rec = m.agent_sessions_reclaimable();
         let agent_sessions_row = SidebarRow {
             id: ElementId::Name("page-AgentSessions".into()),
             page: Page::AgentSessions,
             title: l("AI 会话", "AI Sessions"),
             icon: IconName::Bot,
             color: Some(rgb(0x8b5cf6)),
-            number: (m.agent_sessions_reclaimable() > 0)
-                .then(|| fmt_bytes(m.agent_sessions_reclaimable())),
+            number: (agent_rec > 0).then(|| fmt_bytes(agent_rec)),
             busy: m.agent_sessions_loading,
         };
+        let startup_enabled = m.startup_enabled_count();
         let startup_row = SidebarRow {
             id: ElementId::Name("page-StartupItems".into()),
             page: Page::StartupItems,
             title: l("开机启动项", "Startup Items"),
             icon: IconName::Activity,
             color: Some(rgb(0x34c759)),
-            number: (m.startup_enabled_count() > 0).then(|| m.startup_enabled_count().to_string()),
+            number: (startup_enabled > 0).then(|| startup_enabled.to_string()),
             busy: m.startup_loading,
         };
 
@@ -896,6 +904,17 @@ impl Render for RootView {
                 m.force_quit.clone(),
             )
         };
+
+        // Drop cached views for ejected external disks so their ScanTrees/Reports are freed.
+        if !self.external_views.is_empty() {
+            let live_externals = self.model.read(cx).externals.clone();
+            self.external_views.retain(|id, view| {
+                let v_disk = &view.read(cx).disk;
+                live_externals
+                    .iter()
+                    .any(|d| d == v_disk && d.read(cx).id == *id)
+            });
+        }
 
         // Keep CleanRunView cached while running, drop it when finished.
         if running {
